@@ -372,8 +372,8 @@ function zonesOf(hr, bounds) {
 // Assist levels: one fixed colour per level (--a0..--a5, never by rank), the
 // same on the map, the ride ribbon, the share bars and the phone app.
 const ASSIST_COLOR = { 0: "var(--a0)", 1: "var(--a1)", 2: "var(--a2)", 3: "var(--a3)", 4: "var(--a4)", 5: "var(--a5)" };
-// Mode numbers as the bike reports them over Bluetooth (Lab captures 2-3,
-// docs/FINDINGS.md §3) and in ride files.
+// Mode numbers as the bike reports them over Bluetooth (captures 2-3,
+// docs/FINDINGS.md §2) and in ride files.
 const ASSIST_NAMES = { 0: "Off", 1: "Eco", 2: "Trail", 3: "Turbo", 4: "Auto", 5: "Boost" };
 const assistName = (lvl) => ASSIST_NAMES[lvl] || `Level ${lvl}`;
 const assistColor = (lvl) => ASSIST_COLOR[lvl] || "var(--a0)";

@@ -94,8 +94,8 @@ What the app relies on, and where it may differ on another bike:
 |---|---|---|
 | Bike found by its bonded name starting with `AVINOX` | `BikeBle.bondedBike` | `AVINOX` plus six characters |
 | Bluetooth service `FFF0`, write `FFF5`, notify `FFF4` | `BikeBle` | as listed |
-| DJI DUML messages: `57/13` ride range, `57/14` ride summary, `00/2a` file transfer, `57/09` live status, `57/06` charge limit | `BikeBle`, `docs/FINDINGS.md` §3 | as listed |
-| Ride file format: 251-byte header, then frames | `ride/RideParser.kt`, `docs/FINDINGS.md` §1 | as listed |
+| DJI DUML messages: `57/13` ride range, `57/14` ride summary, `00/2a` file transfer, `57/09` live status, `57/06` charge limit | `BikeBle`, `docs/FINDINGS.md` §1–3, §5 | as listed |
+| Ride file format: 251-byte header, then frames | `ride/RideParser.kt`, `docs/FINDINGS.md` §4 | as listed |
 | Suspension page | `SuspensionScreen.kt` | FOX 36 GRIP X2 fork, FOX Float X shock |
 
 When a bike differs, the most useful thing is a Bluetooth capture of Avinox

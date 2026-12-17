@@ -2,7 +2,7 @@
 
 How the Avinox Ride app's Bluetooth traffic with the bike was captured and
 decoded. It turned out readable (plain DJI DUML); the results are in
-`docs/FINDINGS.md` §3 and the app's Bluetooth client is built on them.
+`docs/FINDINGS.md` §1–3 and the app's Bluetooth client is built on them.
 
 Method: Android's own **Bluetooth HCI snoop log**. It records every HCI packet
 on the phone, so it needs no root, no changes to the Avinox app, and Play

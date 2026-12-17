@@ -22,7 +22,7 @@ import java.util.UUID
  * already has with it (bonds belong to the device, not to an app).
  *
  * The bike speaks DJI DUML frames over one write and one notify
- * characteristic of service FFF0 (docs/FINDINGS.md §3). This app only sends
+ * characteristic of service FFF0 (docs/FINDINGS.md §1). This app only sends
  * READ requests the Avinox Ride app itself sends; it never sends anything
  * that changes a bike setting (e.g. 57/06).
  *
@@ -655,7 +655,7 @@ object BikeBle {
 
     /**
      * Live status the bike pushes about once a second while it is on
-     * (DUML 57/09, 66 bytes; docs/FINDINGS.md §3).
+     * (DUML 57/09, 66 bytes; docs/FINDINGS.md §2).
      */
     data class Live(
         val batteryPct: Int,

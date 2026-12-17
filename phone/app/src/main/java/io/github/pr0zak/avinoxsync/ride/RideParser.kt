@@ -6,7 +6,7 @@ import java.util.Locale
 /**
  * Parser for Avinox Ride `cloud_ride_rec_*.proto` recordings.
  *
- * The format was reverse-engineered (docs/FINDINGS.md §1); field numbers are not official.
+ * The format was reverse-engineered (docs/FINDINGS.md §4); field numbers are not official.
  *
  * A ride file is a 251-byte header followed by frames; each frame carries one
  * protobuf-encoded sample (~1 Hz). All integers are little-endian.
