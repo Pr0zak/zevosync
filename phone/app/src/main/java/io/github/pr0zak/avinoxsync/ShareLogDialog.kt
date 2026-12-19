@@ -4,8 +4,13 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,20 +45,36 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
 /**
- * Share log: shows the cleaned log first, then sends it where the user
- * picks: a secret gist on their GitHub account (a link to share), or a file
- * through the share sheet.
+ * Share log: shows the cleaned log first, then saves it to a chosen file,
+ * sends it through the share sheet, or uploads it as a secret gist on the
+ * user's GitHub account.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ShareLogDialog(onClose: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var text by remember { mutableStateOf<String?>(null) }
-    var step by remember { mutableStateOf("preview") } // preview, code, uploading, done, error
+    var step by remember { mutableStateOf("preview") } // preview, saving, saved, code, uploading, done, error
     var code by remember { mutableStateOf<GistShare.DeviceCode?>(null) }
     var link by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { text = AppLog.report(context) }
+
+    val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        step = "saving"
+        scope.launch {
+            val report = text ?: AppLog.report(context)
+            if (AppLog.saveTo(context, uri, report)) {
+                AppLog.i("ZevoSync", "log saved")
+                step = "saved"
+            } else {
+                error = "Could not save the log."
+                step = "error"
+            }
+        }
+    }
 
     fun copy(label: String, value: String) {
         context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(label, value))
@@ -99,6 +120,12 @@ fun ShareLogDialog(onClose: () -> Unit) {
                             Text("Upload makes a secret gist on the signed-in GitHub account. Anyone with the link can read it.", fontSize = 12.sp, color = Avx.c.ink2)
                         }
                     }
+                    "saving" -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.size(8.dp))
+                        Text("Saving…", fontSize = 13.sp)
+                    }
+                    "saved" -> Text("Log saved.", fontSize = 13.sp)
                     "code" -> {
                         val c = code
                         Text("On GitHub, enter this code and allow access to gists:", fontSize = 13.sp)
@@ -127,7 +154,8 @@ fun ShareLogDialog(onClose: () -> Unit) {
         },
         confirmButton = {
             when (step) {
-                "preview" -> Row {
+                "preview" -> FlowRow(horizontalArrangement = Arrangement.End) {
+                    TextButton(enabled = text != null, onClick = { saveLauncher.launch(AppLog.fileName()) }) { Text("Save") }
                     TextButton(enabled = text != null, onClick = { AppLog.share(context, text.orEmpty()); onClose() }) { Text("Send as file") }
                     if (GistShare.configured) TextButton(enabled = text != null, onClick = { upload() }) { Text("Upload") }
                 }
@@ -148,6 +176,6 @@ fun ShareLogDialog(onClose: () -> Unit) {
                 else -> Unit
             }
         },
-        dismissButton = { TextButton(onClick = onClose) { Text(if (step == "done") "Done" else "Cancel") } },
+        dismissButton = { TextButton(onClick = onClose) { Text(if (step == "done" || step == "saved") "Done" else "Cancel") } },
     )
 }

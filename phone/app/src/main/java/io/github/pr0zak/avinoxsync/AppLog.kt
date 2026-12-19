@@ -2,11 +2,18 @@ package io.github.pr0zak.avinoxsync
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.util.Log
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
 
@@ -20,6 +27,7 @@ object AppLog {
     private const val MAX = 1_000_000L
     private var dir: File? = null
     private val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.ROOT)
+    private val fileTime = DateTimeFormatter.ofPattern("yyyyMMdd-HHmm", Locale.ROOT)
 
     fun init(context: Context) {
         dir = File(context.filesDir, "logs").apply { mkdirs() }
@@ -125,6 +133,24 @@ object AppLog {
         t = t.replace(Regex("""(?i)\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:lan|local|home|internal|localdomain|home\.arpa)\b"""), "[host]")
         t = t.replace(Regex("""-?\d{1,3}\.\d{3,}"""), "[pos]")
         return t
+    }
+
+    /** Suggested filename for saving a log copy at [nowMs] in [zone] (local time by default). */
+    fun fileName(nowMs: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault()): String =
+        "zevosync-log-${fileTime.format(Instant.ofEpochMilli(nowMs).atZone(zone))}.txt"
+
+    /** Writes the cleaned log [text] to the user-chosen [uri]. */
+    suspend fun saveTo(context: Context, uri: Uri, text: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val out = context.contentResolver.openOutputStream(uri) ?: return@withContext false
+            out.bufferedWriter().use { it.write(text) }
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            w("ZevoSync", "could not save log", e)
+            false
+        }
     }
 
     /** Opens the share sheet with the cleaned log as a text file. */
