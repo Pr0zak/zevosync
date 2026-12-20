@@ -321,6 +321,7 @@ fun rememberBikeModel(active: Boolean, snack: SnackbarHostState): BikeModel {
                 val redraw = it.at - m.prefs.lastLiveAt > 60_000 || it.batteryPct != m.prefs.lastLiveBattery
                 m.prefs.lastLiveBattery = it.batteryPct; m.prefs.lastLiveAt = it.at
                 if (redraw) SyncWidget.refresh(context)
+                ChargeNotice.onLive(context, it)
             }
         }
     }

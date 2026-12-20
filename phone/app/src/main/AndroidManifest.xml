@@ -4,7 +4,7 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- New-ride and app-update notifications. -->
+    <!-- New-ride, charging and app-update notifications. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Foreground services: the dashboard while switched on, and manual bike syncs. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
