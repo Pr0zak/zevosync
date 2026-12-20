@@ -31,16 +31,24 @@ import java.util.UUID
  */
 object BikeBle {
     private const val TAG = "AvinoxBle"
+    private val sessionLock = Any()
     @Volatile
     private var activeSession: Session? = null
+    private var sessionInUse: Session? = null
 
     // A limit the bike just confirmed: the live loop takes it straight away
     // instead of reporting its cached value until the next 5-minute read.
     @Volatile private var confirmedLimit: Int? = null
 
     fun disconnect() {
-        activeSession?.close()
-        activeSession = null
+        val toClose = synchronized(sessionLock) {
+            val s = activeSession
+            activeSession = null
+            // Do not interrupt a background sync currently borrowing this session;
+            // fetchMissing closes it in finally once activeSession no longer matches.
+            if (s != null && s !== sessionInUse) s else null
+        }
+        toClose?.close()
     }
     private val SERVICE = uuid16(0xFFF0)
     // Write FFF5 (handle 0x0010, write / write-no-response), notify FFF4
@@ -159,7 +167,9 @@ object BikeBle {
                 else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     connected.complete(false); discovered.complete(false); mtuDone.complete(-1); descDone.complete(false)
                     frames.close()
-                    if (activeSession === this@Session) activeSession = null
+                    synchronized(sessionLock) {
+                        if (activeSession === this@Session) activeSession = null
+                    }
                 }
             }
             override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) { mtuDone.complete(mtu) }
@@ -270,7 +280,9 @@ object BikeBle {
         fun close() {
             val g = gatt ?: return
             gatt = null
-            if (activeSession === this) activeSession = null
+            synchronized(sessionLock) {
+                if (activeSession === this) activeSession = null
+            }
             runCatching { g.disconnect() }
             runCatching { g.close() }
             frames.close()
@@ -456,7 +468,9 @@ object BikeBle {
         val say = { m: String -> AppLog.i(TAG, m); Unit }
         val bike = bondedBike(context) ?: return FetchResult(false, 0, emptyList(), "bike: no paired bike")
         onStatus?.invoke("Connecting to bike…")
-        val existing = activeSession?.takeUnless { it.closed }
+        val existing = synchronized(sessionLock) {
+            activeSession?.takeUnless { it.closed }?.also { sessionInUse = it }
+        }
         val s = existing ?: Session(context, bike, say)
         var got = 0
         val failed = mutableListOf<Long>()
@@ -554,9 +568,15 @@ object BikeBle {
         } catch (e: Exception) {
             FetchResult(true, got, failed, "bike: ${e.message}")
         } finally {
-            if (existing == null) {
-                s.close()
+            val toClose = synchronized(sessionLock) {
+                if (existing != null) {
+                    if (sessionInUse === existing) sessionInUse = null
+                    if (activeSession !== existing) existing else null
+                } else {
+                    s
+                }
             }
+            toClose?.close()
         }
     }
 
@@ -748,7 +768,7 @@ object BikeBle {
             if (existing == null) {
                 try {
                     withTimeout(15_000) { s.open() }
-                    activeSession = s
+                    synchronized(sessionLock) { activeSession = s }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     s.close()
                     throw e

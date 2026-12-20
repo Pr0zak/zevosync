@@ -6,9 +6,10 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- New-ride and app-update notifications. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- The dashboard served from the phone runs as a foreground service while switched on. -->
+    <!-- Foreground services: the dashboard while switched on, and manual bike syncs. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <!-- App updates through Android's package installer (asks the user). -->
     <!-- Talk to the already-paired bike over Bluetooth LE (no scanning). -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
@@ -49,6 +50,12 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Serves the ride dashboard to a browser on the same Wi-Fi while the user has it switched on." />
         </service>
+
+        <!-- WorkManager's foreground service for manual bike syncs over Bluetooth. -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="connectedDevice"
+            tools:node="merge" />
 
         <!-- Hands the cleaned log to the app the user picks in the share sheet. -->
         <provider
