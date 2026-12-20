@@ -1,0 +1,3 @@
+• Downloads use a single Bluetooth connection to the bike, which large rides needed.
+• A ride no longer stops after 3 minutes.
+• Power and charge-limit commands no longer interrupt a running sync.
