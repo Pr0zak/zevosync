@@ -90,7 +90,7 @@ object ChargeDetector {
     }
 }
 
-/** Posts a "Bike charged" notification once per charge session when enabled in settings. */
+/** Posts "Bike charged" (or "Charging stopped" below the limit) once per charge session when enabled in settings. */
 object ChargeNotice {
     private const val CHANNEL = "charging"
     private const val ID = 6
@@ -109,12 +109,15 @@ object ChargeNotice {
             outcome.notify && prefs.notifyCharged
         }
         if (shouldNotify) {
-            runCatching { show(context, live.batteryPct) }
+            // Below the limit the bike stopped on its own (or lost power): do not call that charged.
+            val target = live.chargeLimit?.takeIf { it in 1..100 } ?: 100
+            val full = live.batteryPct >= target
+            runCatching { show(context, live.batteryPct, full) }
                 .onFailure { AppLog.w("ZevoSync", "charge notification failed", it) }
         }
     }
 
-    private fun show(context: Context, batteryPct: Int) {
+    private fun show(context: Context, batteryPct: Int, full: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
@@ -128,8 +131,8 @@ object ChargeNotice {
         )
         val n = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_logo_a)
-            .setContentTitle("Bike charged")
-            .setContentText("Battery at $batteryPct%.")
+            .setContentTitle(if (full) "Bike charged" else "Charging stopped")
+            .setContentText("Battery $batteryPct%")
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()

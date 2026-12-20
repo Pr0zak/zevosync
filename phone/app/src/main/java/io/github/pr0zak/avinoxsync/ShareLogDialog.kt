@@ -99,7 +99,7 @@ fun ShareLogDialog(onClose: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text(when (step) { "code" -> "Sign in to GitHub"; "done" -> "Log uploaded"; else -> "Share log" }) },
+        title = { Text(when (step) { "code" -> "Sign in to GitHub"; "done" -> "Log uploaded"; "saved" -> "Log saved"; else -> "Share log" }) },
         text = {
             Column {
                 when (step) {
@@ -125,7 +125,7 @@ fun ShareLogDialog(onClose: () -> Unit) {
                         Spacer(Modifier.size(8.dp))
                         Text("Saving…", fontSize = 13.sp)
                     }
-                    "saved" -> Text("Log saved.", fontSize = 13.sp)
+                    "saved" -> Unit
                     "code" -> {
                         val c = code
                         Text("On GitHub, enter this code and allow access to gists:", fontSize = 13.sp)
