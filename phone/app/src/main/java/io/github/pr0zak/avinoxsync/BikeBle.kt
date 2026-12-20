@@ -64,12 +64,11 @@ object BikeBle {
      * Takes the shared connection for a sync or a command: shares the open one
      * or opens one and makes it the shared one, marked in use so the watcher
      * stays off it and disconnect() keeps it. Null when no connection could be
-     * opened, or (with [refuseIfBusy]) when another user holds it.
+     * opened, or when another sync or command still holds it after [waitIfBusyMs].
      */
     private suspend fun takeSession(
         context: Context,
         bike: BluetoothDevice,
-        say: (String) -> Unit,
         waitIfBusyMs: Long = 0,
     ): Pair<Session, Boolean>? {
         // Another sync or command holds the connection: wait for it (a sync
@@ -532,7 +531,7 @@ object BikeBle {
             return Probe(false, log)
         }
         val dir = java.io.File(context.filesDir, "bike_rides").apply { mkdirs() }
-        val (s, shared) = takeSession(context, bike, say) ?: run {
+        val (s, shared) = takeSession(context, bike) ?: run {
             say("The bike is busy or not nearby.")
             return Probe(false, log)
         }
@@ -590,7 +589,7 @@ object BikeBle {
         val say = { m: String -> AppLog.i(TAG, m); Unit }
         val bike = bondedBike(context) ?: return FetchResult(false, 0, emptyList(), "bike: no paired bike")
         onStatus?.invoke("Connecting to bike…")
-        val (s, shared) = takeSession(context, bike, say, waitIfBusyMs = 30_000)
+        val (s, shared) = takeSession(context, bike, waitIfBusyMs = 30_000)
             ?: return FetchResult(
                 false, 0, emptyList(),
                 if (synchronized(sessionLock) { sessionInUse?.closed == false }) "bike: busy" else "bike: not nearby",
@@ -779,7 +778,7 @@ object BikeBle {
             say("The bike is busy with a sync.")
             return Probe(false, log)
         }
-        val (s, shared) = takeSession(context, bike, say) ?: run {
+        val (s, shared) = takeSession(context, bike) ?: run {
             say(if (synchronized(sessionLock) { sessionInUse?.closed == false }) "The bike is busy with a sync." else "Bike not nearby.")
             return Probe(false, log)
         }
@@ -1041,7 +1040,7 @@ object BikeBle {
             say("No paired bike")
             return Probe(false, log)
         }
-        val (s, shared) = takeSession(context, bike, say) ?: run {
+        val (s, shared) = takeSession(context, bike) ?: run {
             say("The bike is busy or not nearby.")
             return Probe(false, log)
         }
