@@ -74,36 +74,43 @@ object BikeBle {
     ): Pair<Session, Boolean>? {
         // Another sync or command holds the connection: wait for it (a sync
         // waits for a power or charge-limit command), or give up.
-        val freed = withTimeoutOrNull(waitIfBusyMs.coerceAtLeast(1)) {
-            while (synchronized(sessionLock) { sessionInUse?.closed == false }) kotlinx.coroutines.delay(200)
-            true
-        } ?: false
-        if (!freed) return null
-        openLock.lock()
-        try {
-            val existing = synchronized(sessionLock) {
-                if (sessionInUse?.closed == false) return null
-                activeSession?.takeUnless { it.closed }?.also { sessionInUse = it; closeAfterUse = false }
+        val deadline = System.currentTimeMillis() + waitIfBusyMs
+        while (true) {
+            openLock.lock()
+            try {
+                val busy = synchronized(sessionLock) { sessionInUse?.closed == false }
+                if (!busy) return openOrShare(context, bike)
+            } finally {
+                openLock.unlock()
             }
-            if (existing != null) return existing to true
-            val fresh = Session(context, bike, say)
-            val opened = try {
-                withTimeoutOrNull(25_000) { fresh.open(); true } ?: false
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                fresh.close()
-                throw e
-            } catch (e: Exception) {
-                false
-            }
-            if (!opened) {
-                fresh.close()
-                return null
-            }
-            synchronized(sessionLock) { activeSession = fresh; sessionInUse = fresh; closeAfterUse = false }
-            return fresh to false
-        } finally {
-            openLock.unlock()
+            if (System.currentTimeMillis() >= deadline) return null
+            kotlinx.coroutines.delay(200)
         }
+    }
+
+    /** Under openLock, with nobody holding the connection: share the open one or open one. */
+    private suspend fun openOrShare(context: Context, bike: BluetoothDevice): Pair<Session, Boolean>? {
+        val existing = synchronized(sessionLock) {
+            activeSession?.takeUnless { it.closed }?.also { sessionInUse = it; closeAfterUse = false }
+        }
+        if (existing != null) return existing to true
+        // The session outlives this caller when the watcher keeps it, so it logs
+        // to the app log only, not to the caller's own list.
+        val fresh = Session(context, bike) { AppLog.i(TAG, it) }
+        val opened = try {
+            withTimeoutOrNull(25_000) { fresh.open(); true } ?: false
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            fresh.close()
+            throw e
+        } catch (e: Exception) {
+            false
+        }
+        if (!opened) {
+            fresh.close()
+            return null
+        }
+        synchronized(sessionLock) { activeSession = fresh; sessionInUse = fresh; closeAfterUse = false }
+        return fresh to false
     }
 
     /** Waits (up to 10 s) until the watcher has finished its pass over [s]. */
