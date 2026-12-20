@@ -1,0 +1,2 @@
+• A dropped Bluetooth connection no longer shows as "Bike is off"; the sync connects once more.
+• A dropped connection is one line in the diagnostics log.
