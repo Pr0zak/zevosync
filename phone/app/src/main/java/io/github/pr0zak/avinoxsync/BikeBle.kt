@@ -152,6 +152,7 @@ object BikeBle {
         private var writeChar: BluetoothGattCharacteristic? = null
         var seq = (System.currentTimeMillis() and 0x7FFF).toInt()
         var sawBike = false
+        @Volatile var lastLive: Live? = null
 
         private val cb = object : BluetoothGattCallback() {
             override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
@@ -181,6 +182,7 @@ object BikeBle {
                 if (it.src == BIKE) sawBike = true
                 if (it.src == BIKE && it.set == 0x57 && it.id == 0x09) {
                     parseLive(it.payload)?.let { live ->
+                        lastLive = live
                         val prefs = Prefs(context)
                         prefs.lastLiveBattery = live.batteryPct
                         prefs.lastLiveAt = live.at
@@ -437,6 +439,8 @@ object BikeBle {
         val message: String,
         /** Rides inside the bike's range that it does not store (gaps). */
         val absent: List<Long> = emptyList(),
+        /** Live status reading seen during the sync, when the bike was on. */
+        val live: Live? = null,
     )
 
     /**
@@ -545,14 +549,17 @@ object BikeBle {
             }
             val left = (last downTo first).count(wantRide) - todo.size
             val wanted = todo.size - absent.size - (if (pending) 1 else 0)
+            val live = readLive(s)
             FetchResult(true, got, failed, buildString {
                 append(if (wanted == 0) "bike: nothing new" else "bike: $got of $wanted ${if (wanted == 1) "ride" else "rides"} downloaded")
                 if (pending) append(" (newest ride not saved on the bike yet)")
                 if (absent.isNotEmpty()) append(" (${absent.size} not stored on the bike)")
                 if (left > 0) append(", $left more to check next time")
-            }, absent)
+            }, absent, live)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            FetchResult(true, got, failed, "bike: ${e.message}")
+            FetchResult(true, got, failed, "bike: ${e.message}", live = s.lastLive)
         } finally {
             if (existing == null) {
                 s.close()
@@ -697,6 +704,34 @@ object BikeBle {
         )
     }
 
+    /** Reads the bike's max charge limit % (57/07 sub 26 from 0x0b), or null on timeout/error. */
+    private suspend fun readChargeLimit(s: Session): Int? = try {
+        val p = s.request(0x57, 0x07, byteArrayOf(0x26), timeoutMs = 1_500, dst = 0x0b).payload
+        if (p.size >= 4 && p[0].toInt() == 0 && p[1].toInt() == 0x26) p[3].toInt() and 0xFF else null
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
+    /** Returns the latest live reading from [s], waiting briefly if none arrived yet, with chargeLimit when plugged or charging. */
+    private suspend fun readLive(s: Session): Live? {
+        var live = s.lastLive
+        if (live == null) {
+            live = withTimeoutOrNull(6_000) {
+                while (true) {
+                    val f = s.next(6_000) ?: return@withTimeoutOrNull null
+                    if (f.src == BIKE && f.set == 0x57 && f.id == 0x09) {
+                        parseLive(f.payload)?.let { return@withTimeoutOrNull it }
+                    }
+                }
+                @Suppress("UNREACHABLE_CODE") null
+            }
+        }
+        val l = live ?: return null
+        return if (l.plugged || l.charging) l.copy(chargeLimit = readChargeLimit(s)) else l
+    }
+
     enum class Reach { ON, OFF, AWAY }
     data class State(val reach: Reach, val live: Live?)
 
@@ -718,10 +753,7 @@ object BikeBle {
                 @Suppress("UNREACHABLE_CODE") null
             }
             // Charge limit: 57/07 [26] to 0x0b answers [00 26 01 <percent>].
-            val limit = if (live == null) null else runCatching {
-                val p = s.request(0x57, 0x07, byteArrayOf(0x26), timeoutMs = 1_500, dst = 0x0b).payload
-                if (p.size >= 4 && p[0].toInt() == 0 && p[1].toInt() == 0x26) p[3].toInt() and 0xFF else null
-            }.getOrNull()
+            val limit = if (live == null) null else readChargeLimit(s)
             when {
                 live != null -> State(Reach.ON, live.copy(chargeLimit = limit))
                 isOn(s) -> State(Reach.ON, null)
@@ -785,10 +817,7 @@ object BikeBle {
                     confirmedLimit?.let { limit = it; limitAt = System.currentTimeMillis(); confirmedLimit = null }
                     // Charge limit changes rarely: re-read it every 5 minutes.
                     if (System.currentTimeMillis() - limitAt > 300_000) {
-                        limit = runCatching {
-                            val p = s.request(0x57, 0x07, byteArrayOf(0x26), timeoutMs = 1_500, dst = 0x0b).payload
-                            if (p.size >= 4 && p[0].toInt() == 0 && p[1].toInt() == 0x26) p[3].toInt() and 0xFF else null
-                        }.getOrNull() ?: limit
+                        limit = readChargeLimit(s) ?: limit
                         limitAt = System.currentTimeMillis()
                     }
                     onState(State(Reach.ON, live.copy(chargeLimit = limit)))

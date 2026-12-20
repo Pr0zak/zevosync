@@ -58,6 +58,26 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("bike_downloads", true)
         set(v) = sp.edit().putBoolean("bike_downloads", v).apply()
 
+    /** Notify when the bike finishes charging (default on). */
+    var notifyCharged: Boolean
+        get() = sp.getBoolean("notify_charged", true)
+        set(v) = sp.edit().putBoolean("notify_charged", v).apply()
+
+    /** Charging detector state across process restarts (shared by the watcher and periodic sync). */
+    var chargeDetectorState: ChargeDetector.State
+        get() = ChargeDetector.State(
+            wasCharging = sp.getBoolean("charge_was_charging", false),
+            lastBatteryPct = sp.getInt("charge_last_battery", -1).takeIf { it >= 0 },
+            notified = sp.getBoolean("charge_notified", false),
+        )
+        set(v) {
+            sp.edit()
+                .putBoolean("charge_was_charging", v.wasCharging)
+                .putInt("charge_last_battery", v.lastBatteryPct ?: -1)
+                .putBoolean("charge_notified", v.notified)
+                .apply()
+        }
+
     var lastBikeSyncAt: Long
         get() = sp.getLong("last_bike_sync_at", 0L)
         set(v) = sp.edit().putLong("last_bike_sync_at", v).apply()

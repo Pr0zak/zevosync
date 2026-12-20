@@ -77,6 +77,8 @@ fun SettingsScreen(onBack: (() -> Unit)? = null) {
     var last by remember { mutableStateOf(prefs.lastResult) }
     var syncing by remember { mutableStateOf(false) }
     var bikeAuto by remember { mutableStateOf(prefs.bikeDownloads) }
+    var notifyCharged by remember { mutableStateOf(prefs.notifyCharged) }
+    val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     var resolving by remember { mutableStateOf(false) }
     var healthTesting by remember { mutableStateOf(false) }
     var healthTest by remember { mutableStateOf<ConnectionTest.Outcome?>(null) }
@@ -228,6 +230,20 @@ fun SettingsScreen(onBack: (() -> Unit)? = null) {
                     else "Over Bluetooth when the bike is on and nearby",
                     bikeAuto,
                 ) { bikeAuto = it; prefs.bikeDownloads = it }
+                ToggleRow(
+                    "Notify when charged",
+                    "When the bike finishes charging",
+                    notifyCharged,
+                ) { on ->
+                    notifyCharged = on
+                    prefs.notifyCharged = on
+                    if (on && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        prefs.askedNotifications = true
+                        notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
                 Divider()
                 Text("Last sync", style = MaterialTheme.typography.labelLarge, color = Avx.c.ink2)
                 Text(last, style = MaterialTheme.typography.bodyMedium)

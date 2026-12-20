@@ -74,6 +74,8 @@ object BikeSync {
                 false
             }
         }
+        // Feed live status seen during sync to the charging-complete detector.
+        r.live?.let { ChargeNotice.onLive(context, it) }
         // Gaps in the bike's ride range: never ask for them again.
         if (r.absent.isNotEmpty()) prefs.bikeGaveUp = prefs.bikeGaveUp + r.absent
         for (ride in r.failed) {
