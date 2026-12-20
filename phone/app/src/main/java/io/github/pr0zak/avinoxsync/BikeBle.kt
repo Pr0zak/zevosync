@@ -329,6 +329,10 @@ object BikeBle {
         return if (start == 0L || end < start) null else start to end
     }
 
+    // A whole ride: the bike sends about 3.5 KB/s, so a 660 KB ride takes over
+    // 3 minutes. A stall is caught sooner by the 6 s quiet check in download().
+    private const val DOWNLOAD_LIMIT_MS = 20 * 60_000L
+
     private const val PUSH = 0x20
     private const val ACK = 0xC0
     private val SDCARD = byteArrayOf(0x08, 0x07) + "/sdcard".toByteArray() + byteArrayOf(0x09, 0x01)
@@ -353,6 +357,7 @@ object BikeBle {
         var md5: ByteArray? = null
         var lastAck = 0L
         var lastProg = 0L
+        var logged = 0
         while (md5 == null) {
             val f = s.next(6_000) ?: error("Bike went quiet during ride $ride (${chunks.size} chunks)")
             if (f.src != BIKE || f.set != 0x00 || f.id != 0x2a || f.type != PUSH || f.payload.isEmpty()) continue
@@ -373,6 +378,13 @@ object BikeBle {
                     if (size < 0 || p.size < 5) continue
                     chunks[u32(p, 1)] = p.copyOfRange(5, p.size)
                     while (chunks.containsKey(contiguous + 1)) contiguous++
+                    // Log every quarter, so a failure shows how far it got and how fast.
+                    val total = (size + 255) / 256
+                    val quarter = if (total > 0) ((contiguous + 1) * 4 / total).toInt() else 0
+                    if (quarter in 1..3 && quarter > logged) {
+                        logged = quarter
+                        say("ride $ride: ${contiguous + 1} of $total chunks in ${(System.currentTimeMillis() - t0) / 1000} s")
+                    }
                     val now = System.currentTimeMillis()
                     if (now - lastProg >= 300 && size > 0 && contiguous >= 0) {
                         val chunkSize = (p.size - 5).coerceAtLeast(1)
@@ -427,7 +439,7 @@ object BikeBle {
             val last = u32(p, 5)
             say("Rides on the bike: $first … $last")
             for (ride in last downTo maxOf(first, last - count + 1)) {
-                val d = withTimeout(180_000) { download(s, ride, say) }
+                val d = withTimeout(DOWNLOAD_LIMIT_MS) { download(s, ride, say) }
                 java.io.File(dir, d.name).writeBytes(d.data)
                 val kbps = if (d.ms > 0) d.data.size * 1000L / d.ms / 1024 else 0
                 say("Ride $ride: ${"%,d".format(d.data.size)} bytes in ${"%.1f".format(d.ms / 1000.0)} s " +
@@ -540,14 +552,14 @@ object BikeBle {
                     // The official app retries once when the bike offers the
                     // wrong file after a select; so do we.
                     val d = try {
-                        withTimeout(180_000) {
+                        withTimeout(DOWNLOAD_LIMIT_MS) {
                             download(s, ride, say) { pct ->
                                 onStatus?.invoke("Downloading ride $ride$stepPrefix ($pct%)…")
                             }
                         }
                     } catch (e: WrongFile) {
                         say("ride $ride: ${e.message}; retrying")
-                        withTimeout(180_000) {
+                        withTimeout(DOWNLOAD_LIMIT_MS) {
                             download(s, ride, say) { pct ->
                                 onStatus?.invoke("Downloading ride $ride$stepPrefix ($pct%)…")
                             }

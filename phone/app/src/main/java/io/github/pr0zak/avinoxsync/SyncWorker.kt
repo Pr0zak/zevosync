@@ -66,6 +66,10 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             // Always succeed: a missed run (bike away, Bluetooth off) is
             // retried by the next periodic run anyway.
             return Result.success()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // WorkManager cancelled the run: log why, so a stopped sync shows in the log.
+            if (isStopped) AppLog.w("ZevoSync", "sync stopped by Android (stop reason ${stopReason})")
+            throw e
         } finally {
             SyncState.finish()
         }

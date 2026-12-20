@@ -73,8 +73,13 @@ object Syncer {
         onStatus: ((String) -> Unit)?,
     ): Result {
         // Rides summarized by an older parser are rebuilt from their files.
-        runCatching { io.github.pr0zak.avinoxsync.store.LocalStore(context).rebuildIfParserChanged() }
-            .onFailure { AppLog.w("ZevoSync", "rebuild failed", it) }
+        try {
+            io.github.pr0zak.avinoxsync.store.LocalStore(context).rebuildIfParserChanged()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppLog.w("ZevoSync", "rebuild failed", e)
+        }
         // Rides straight from the bike over Bluetooth, if it is on and in range.
         val bike = try {
             BikeSync.run(context, manual, onStatus)
