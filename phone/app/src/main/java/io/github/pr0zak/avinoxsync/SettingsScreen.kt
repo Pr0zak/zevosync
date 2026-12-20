@@ -52,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,8 +75,9 @@ fun SettingsScreen(onBack: (() -> Unit)? = null) {
     val prefs = remember { Prefs(context) }
     val scope = rememberCoroutineScope()
 
-    var last by remember { mutableStateOf(prefs.lastResult) }
-    var syncing by remember { mutableStateOf(false) }
+    val syncState by SyncState.state.collectAsState()
+    val syncing = syncState.running
+    val last = if (syncing) (syncState.message ?: "Syncing…") else prefs.lastResult
     var bikeAuto by remember { mutableStateOf(prefs.bikeDownloads) }
     var resolving by remember { mutableStateOf(false) }
     var healthTesting by remember { mutableStateOf(false) }
@@ -234,12 +236,7 @@ fun SettingsScreen(onBack: (() -> Unit)? = null) {
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Button(shape = AvxButtonShape, enabled = !syncing, onClick = {
-                        syncing = true
-                        scope.launch {
-                            Syncer.run(context, manual = true) { status -> last = status }
-                            last = prefs.lastResult
-                            syncing = false
-                        }
+                        SyncWorker.syncNow(context)
                     }) {
                         if (syncing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                         else Icon(Icons.Filled.Sync, null, Modifier.size(18.dp))

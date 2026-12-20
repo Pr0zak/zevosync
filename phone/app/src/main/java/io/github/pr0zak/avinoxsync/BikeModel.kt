@@ -52,7 +52,12 @@ class BikeModel internal constructor(
     var rides by mutableStateOf<List<JSONObject>?>(null)
     var ridesLoaded by mutableStateOf(false)
     var last by mutableStateOf(prefs.lastResult)
-    var busy by mutableStateOf<String?>(null)                     // what is running
+    private var commandBusy by mutableStateOf<String?>(null)      // power / charge-limit commands
+    internal var syncStatus by mutableStateOf(SyncState.state.value)
+    private var expectSyncFeedback = false
+    private var handledCompletedCount = SyncState.state.value.completedCount
+    internal var pendingResultMessage by mutableStateOf<String?>(null)
+        private set
     var confirm by mutableStateOf<String?>(null)                  // "on" | "off" | "offer"
     var release by mutableStateOf<Updater.Release?>(null)
     var refreshing by mutableStateOf(false)
@@ -68,7 +73,8 @@ class BikeModel internal constructor(
     fun hasBt() = BikeBle.hasPermission(context)
 
     val reach: BikeBle.Reach? get() = state?.reach
-    val isSyncing: Boolean get() = busy.let { it != null && !it.startsWith("Powering") && !it.startsWith("Setting") }
+    val busy: String? get() = commandBusy ?: if (syncStatus.running) (syncStatus.message ?: "Syncing…") else null
+    val isSyncing: Boolean get() = commandBusy == null && syncStatus.running
 
     suspend fun reload() {
         last = prefs.lastResult                       // the background worker may have synced
@@ -99,19 +105,36 @@ class BikeModel internal constructor(
     fun say(m: String) = scope.launch { snack.showSnackbar(m) }
 
     fun sync() {
-        busy = "Starting sync…"
-        scope.launch {
-            delay(50)                                     // give UI a frame to show busy
-            val res = Syncer.run(context, manual = true) { status -> busy = status }
+        if (isSyncing) return
+        expectSyncFeedback = true
+        val started = SyncWorker.syncNow(context)
+        syncStatus = SyncState.state.value
+        if (!started && !syncStatus.running) expectSyncFeedback = false
+    }
+
+    internal suspend fun onSyncState(st: SyncStatus) {
+        syncStatus = st
+        if (st.running) return
+        if (st.completedCount > handledCompletedCount) {
+            handledCompletedCount = st.completedCount
+            val showFeedback = expectSyncFeedback
+            expectSyncFeedback = false
             last = prefs.lastResult
-            busy = null
             reload()
-            if (res.message.contains("bike: off") && state?.reach != BikeBle.Reach.ON) {
-                confirm = "offer"
-            } else {
-                say(shortResult(last, bikeOn = state?.reach == BikeBle.Reach.ON))
+            if (showFeedback) {
+                pendingResultMessage = st.lastResultMessage.orEmpty()
             }
+        } else if (expectSyncFeedback) {
+            expectSyncFeedback = false
+            last = prefs.lastResult
+            reload()
         }
+    }
+
+    internal fun consumePendingResult(): String? {
+        val msg = pendingResultMessage ?: return null
+        pendingResultMessage = null
+        return msg
     }
 
     /** What the Sync now button does for the current bike state. */
@@ -133,12 +156,12 @@ class BikeModel internal constructor(
     }
 
     fun power(on: Boolean, thenSync: Boolean = false) {
-        busy = if (on) "Powering on…" else "Powering off…"
+        commandBusy = if (on) "Powering on…" else "Powering off…"
         scope.launch {
             val r = if (on) BikeBle.powerOn(context) else BikeBle.powerOff(context)
             // Show the new state at once; the live watch takes over again.
             if (r.ok) state = BikeBle.State(if (on) BikeBle.Reach.ON else BikeBle.Reach.OFF, if (on) state?.live else null)
-            busy = null
+            commandBusy = null
             say(if (r.ok) (if (on) "Bike powered on" else "Bike powered off") else plainResult(r.log.lastOrNull(), "Power command failed"))
             if (thenSync && r.ok) {
                 delay(3_000)                               // let it finish booting
@@ -152,7 +175,7 @@ class BikeModel internal constructor(
         private set
 
     fun setLimit(pct: Int) {
-        busy = "Setting $pct%…"
+        commandBusy = "Setting $pct%…"
         pendingLimit = pct
         scope.launch {
             val r = BikeBle.setChargeLimit(context, pct)
@@ -164,7 +187,7 @@ class BikeModel internal constructor(
                 say(plainResult(r.log.lastOrNull(), "The bike did not accept the new limit"))
             }
             pendingLimit = null
-            busy = null
+            commandBusy = null
         }
     }
 
@@ -301,6 +324,19 @@ fun rememberBikeModel(active: Boolean, snack: SnackbarHostState): BikeModel {
             }
         }
     }
+    LaunchedEffect(m) {
+        SyncState.state.collect { st -> m.onSyncState(st) }
+    }
+    LaunchedEffect(resumed, m.pendingResultMessage) {
+        if (!resumed) return@LaunchedEffect
+        val msg = m.consumePendingResult() ?: return@LaunchedEffect
+        m.last = m.prefs.lastResult
+        if (shouldOfferPowerOn(msg, bikeOn = m.state?.reach == BikeBle.Reach.ON)) {
+            m.confirm = "offer"
+        } else {
+            m.say(shortResult(m.last, bikeOn = m.state?.reach == BikeBle.Reach.ON))
+        }
+    }
     LaunchedEffect(resumed) {
         if (!resumed) return@LaunchedEffect
         launch { m.reload() }
@@ -357,6 +393,10 @@ fun BikeDialogs(m: BikeModel) {
         }
     }
 }
+
+/** True when a sync saw the bike switched off and live Bluetooth does not show it on. */
+internal fun shouldOfferPowerOn(resultMessage: String, bikeOn: Boolean): Boolean =
+    resultMessage.contains("bike: off") && !bikeOn
 
 /** The "bike: …" part of a sync result, which may follow the phone part after " · "; null when absent.
  *  Results saved by app 0.9.5 ("not in range", "busy, try again") read as the current ones. */

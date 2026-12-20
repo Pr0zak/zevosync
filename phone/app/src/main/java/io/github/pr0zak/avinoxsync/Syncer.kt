@@ -17,6 +17,8 @@ object Syncer {
         val message: String,
         /** False when the sync could not run at all. */
         val ok: Boolean = true,
+        /** True when skipped because another sync was already running. */
+        val alreadyRunning: Boolean = false,
     )
 
     // One sync at a time: the worker and "Sync now" must not download from
@@ -33,7 +35,7 @@ object Syncer {
         manual: Boolean = false,
         onStatus: ((String) -> Unit)? = null,
     ): Result = withContext(Dispatchers.IO) {
-        if (!running.tryLock()) return@withContext Result(0, 0, 0, "A sync is already running")
+        if (!running.tryLock()) return@withContext Result(0, 0, 0, "A sync is already running", alreadyRunning = true)
         // Held for the whole run, so two syncs never download or send the
         // same rides or overwrite each other's result.
         try { runLocked(context, manual, onStatus) } finally { running.unlock() }
@@ -46,12 +48,20 @@ object Syncer {
     ): Result {
         val prefs = Prefs(context)
         prefs.syncing = true
+        SyncState.start()
         SyncWidget.refresh(context)
+        var resultMessage: String? = null
         try {
-            return runSteps(context, prefs, manual, onStatus)
+            val res = runSteps(context, prefs, manual) { status ->
+                SyncState.progress(status)
+                onStatus?.invoke(status)
+            }
+            resultMessage = res.message
+            return res
         } finally {
             // Also when cancelled: the widget must not stay on "Syncing…".
             prefs.syncing = false
+            SyncState.finish(resultMessage)
             SyncWidget.refresh(context)
         }
     }
