@@ -35,6 +35,15 @@ object BikeBle {
     @Volatile
     private var activeSession: Session? = null
     private var sessionInUse: Session? = null
+    // Set when the screen let go of the connection while a sync was using it:
+    // the sync closes it when it is done.
+    private var closeAfterUse = false
+    // How many live watchers (the Bike and Home tabs) are running.
+    private val watchers = java.util.concurrent.atomic.AtomicInteger(0)
+    // One connection to the bike at a time: opening goes through this lock, so
+    // the live watcher and a sync never each open their own. Two connections
+    // at once slowed ride downloads to about a fifth (rider's log, 2026-12-19).
+    private val openLock = kotlinx.coroutines.sync.Mutex()
 
     // A limit the bike just confirmed: the live loop takes it straight away
     // instead of reporting its cached value until the next 5-minute read.
@@ -43,10 +52,15 @@ object BikeBle {
     fun disconnect() {
         val toClose = synchronized(sessionLock) {
             val s = activeSession
-            activeSession = null
-            // Do not interrupt a background sync currently borrowing this session;
-            // fetchMissing closes it in finally once activeSession no longer matches.
-            if (s != null && s !== sessionInUse) s else null
+            if (s != null && s === sessionInUse) {
+                // A sync is downloading over it: keep it (so nothing opens a
+                // second connection meanwhile); the sync closes it when done.
+                closeAfterUse = true
+                null
+            } else {
+                activeSession = null
+                s
+            }
         }
         toClose?.close()
     }
@@ -484,20 +498,36 @@ object BikeBle {
         val say = { m: String -> AppLog.i(TAG, m); Unit }
         val bike = bondedBike(context) ?: return FetchResult(false, 0, emptyList(), "bike: no paired bike")
         onStatus?.invoke("Connecting to bike…")
-        val existing = synchronized(sessionLock) {
-            activeSession?.takeUnless { it.closed }?.also { sessionInUse = it }
+        // Under openLock: share the watcher's connection, or open one and make
+        // it the shared one, so the watcher waits instead of opening another.
+        val existing: Session?
+        val s: Session
+        openLock.lock()
+        try {
+            existing = synchronized(sessionLock) {
+                activeSession?.takeUnless { it.closed }?.also { sessionInUse = it; closeAfterUse = false }
+            }
+            s = existing ?: Session(context, bike, say).also { fresh ->
+                try {
+                    withTimeout(25_000) { fresh.open() }
+                } catch (e: Exception) {
+                    fresh.close()
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    return FetchResult(false, 0, emptyList(), "bike: not nearby")
+                }
+                synchronized(sessionLock) { activeSession = fresh; sessionInUse = fresh; closeAfterUse = false }
+            }
+        } finally {
+            openLock.unlock()
         }
-        val s = existing ?: Session(context, bike, say)
         var got = 0
         val failed = mutableListOf<Long>()
         return try {
-            if (existing == null) {
-                try {
-                    withTimeout(25_000) { s.open() }
-                } catch (e: Exception) {
-                    return FetchResult(false, 0, emptyList(), "bike: not nearby")
-                }
-            } else {
+            if (existing != null) {
+                // The watcher checks once a second (its reads take up to 1.2 s)
+                // whether a sync took the connection; let it step off first, so
+                // it does not take the bike's answers to the requests below.
+                kotlinx.coroutines.delay(1_500)
                 s.drain()
             }
             // With the bike switched off its Bluetooth part still accepts the
@@ -588,12 +618,11 @@ object BikeBle {
             FetchResult(true, got, failed, "bike: ${e.message}", live = s.lastLive)
         } finally {
             val toClose = synchronized(sessionLock) {
-                if (existing != null) {
-                    if (sessionInUse === existing) sessionInUse = null
-                    if (activeSession !== existing) existing else null
-                } else {
-                    s
-                }
+                if (sessionInUse === s) sessionInUse = null
+                // Keep it for a watcher that is still running; otherwise close it.
+                val keep = activeSession === s && !closeAfterUse && watchers.get() > 0
+                closeAfterUse = false
+                if (keep) null else s
             }
             toClose?.close()
         }
@@ -806,22 +835,40 @@ object BikeBle {
      */
     suspend fun watch(context: Context, onState: (State) -> Unit) {
         val bike = bondedBike(context) ?: run { onState(State(Reach.AWAY, null)); return }
+        watchers.incrementAndGet()
+        try { watchLoop(context, bike, onState) } finally { watchers.decrementAndGet() }
+    }
+
+    private fun inUse(s: Session): Boolean = synchronized(sessionLock) { sessionInUse === s }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun watchLoop(context: Context, bike: BluetoothDevice, onState: (State) -> Unit) {
         while (true) {
-            val existing = activeSession?.takeUnless { it.closed }
-            val s = existing ?: Session(context, bike) { AppLog.i(TAG, it) }
-            if (existing == null) {
+            // While a sync downloads over the connection, leave it alone: reading
+            // its frames here would take chunks the download needs.
+            val busy = synchronized(sessionLock) { sessionInUse?.takeUnless { it.closed } }
+            if (busy != null) { kotlinx.coroutines.delay(1_000); continue }
+            val s = try {
+                openLock.lock()
                 try {
-                    withTimeout(15_000) { s.open() }
-                    synchronized(sessionLock) { activeSession = s }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    s.close()
-                    throw e
-                } catch (e: Exception) {
-                    s.close()
-                    onState(State(Reach.AWAY, null))
-                    kotlinx.coroutines.delay(20_000)
-                    continue
+                    activeSession?.takeUnless { it.closed } ?: Session(context, bike) { AppLog.i(TAG, it) }.also { fresh ->
+                        try {
+                            withTimeout(15_000) { fresh.open() }
+                        } catch (e: Exception) {
+                            fresh.close()
+                            throw e
+                        }
+                        synchronized(sessionLock) { activeSession = fresh }
+                    }
+                } finally {
+                    openLock.unlock()
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onState(State(Reach.AWAY, null))
+                kotlinx.coroutines.delay(20_000)
+                continue
             }
             try {
                 var limit: Int? = null
@@ -832,6 +879,7 @@ object BikeBle {
                 // Check straight away rather than after the first quiet spell.
                 var lastStatus = 0L
                 while (true) {
+                    if (inUse(s)) break                 // a sync took it over; wait above
                     val f = s.next(1_000)
                     if (f == null && s.closed) break
                     // Status pushes come about once a second: 3 s without one
@@ -854,6 +902,7 @@ object BikeBle {
                     }
                     onState(State(Reach.ON, live.copy(chargeLimit = limit)))
                 }
+                if (inUse(s)) continue
                 onState(State(Reach.AWAY, null))
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
