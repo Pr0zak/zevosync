@@ -70,12 +70,19 @@ object BikeBle {
         context: Context,
         bike: BluetoothDevice,
         say: (String) -> Unit,
-        refuseIfBusy: Boolean = false,
+        waitIfBusyMs: Long = 0,
     ): Pair<Session, Boolean>? {
+        // Another sync or command holds the connection: wait for it (a sync
+        // waits for a power or charge-limit command), or give up.
+        val freed = withTimeoutOrNull(waitIfBusyMs.coerceAtLeast(1)) {
+            while (synchronized(sessionLock) { sessionInUse?.closed == false }) kotlinx.coroutines.delay(200)
+            true
+        } ?: false
+        if (!freed) return null
         openLock.lock()
         try {
             val existing = synchronized(sessionLock) {
-                if (refuseIfBusy && sessionInUse?.closed == false) return null
+                if (sessionInUse?.closed == false) return null
                 activeSession?.takeUnless { it.closed }?.also { sessionInUse = it; closeAfterUse = false }
             }
             if (existing != null) return existing to true
@@ -109,9 +116,10 @@ object BikeBle {
     /** Gives back a session from [takeSession]: kept for a running watcher, closed otherwise. */
     private fun releaseSession(s: Session) {
         val toClose = synchronized(sessionLock) {
+            val mine = sessionInUse === s || activeSession === s
             if (sessionInUse === s) sessionInUse = null
             val keep = activeSession === s && !closeAfterUse && watchers.get() > 0
-            closeAfterUse = false
+            if (mine) closeAfterUse = false
             if (!keep && activeSession === s) activeSession = null
             if (keep) null else s
         }
@@ -517,10 +525,13 @@ object BikeBle {
             return Probe(false, log)
         }
         val dir = java.io.File(context.filesDir, "bike_rides").apply { mkdirs() }
-        val s = Session(context, bike, say)
+        val (s, shared) = takeSession(context, bike, say) ?: run {
+            say("The bike is busy or not nearby.")
+            return Probe(false, log)
+        }
         var allOk = true
         return try {
-            withTimeout(30_000) { s.open() }
+            if (shared) { waitForWatcher(s); s.drain() }
             val p = s.request(0x57, 0x13, byteArrayOf(0x00)).payload
             if (p.size < 9 || p[0].toInt() != 0) error("Ride range reply: ${hex(p)}")
             val first = u32(p, 1)
@@ -539,7 +550,7 @@ object BikeBle {
             say("Stopped: ${e.message}")
             Probe(false, log)
         } finally {
-            s.close()
+            releaseSession(s)
             say("Disconnected.")
         }
     }
@@ -572,8 +583,11 @@ object BikeBle {
         val say = { m: String -> AppLog.i(TAG, m); Unit }
         val bike = bondedBike(context) ?: return FetchResult(false, 0, emptyList(), "bike: no paired bike")
         onStatus?.invoke("Connecting to bike…")
-        val (s, shared) = takeSession(context, bike, say)
-            ?: return FetchResult(false, 0, emptyList(), "bike: not nearby")
+        val (s, shared) = takeSession(context, bike, say, waitIfBusyMs = 30_000)
+            ?: return FetchResult(
+                false, 0, emptyList(),
+                if (synchronized(sessionLock) { sessionInUse?.closed == false }) "bike: busy" else "bike: not nearby",
+            )
         var got = 0
         val failed = mutableListOf<Long>()
         return try {
@@ -682,7 +696,7 @@ object BikeBle {
 
     /** True when the drive unit answers (the bike is switched on). */
     private suspend fun isOn(s: Session): Boolean =
-        runCatching { s.request(0x57, 0x13, byteArrayOf(0x00), timeoutMs = 1_500) }.isSuccess
+        orNull { s.request(0x57, 0x13, byteArrayOf(0x00), timeoutMs = 1_500) } != null
 
     private suspend fun waitOn(s: Session, wantOn: Boolean, ms: Long): Boolean {
         val until = System.currentTimeMillis() + ms
@@ -758,7 +772,7 @@ object BikeBle {
             say("The bike is busy with a sync.")
             return Probe(false, log)
         }
-        val (s, shared) = takeSession(context, bike, say, refuseIfBusy = true) ?: run {
+        val (s, shared) = takeSession(context, bike, say) ?: run {
             say(if (synchronized(sessionLock) { sessionInUse?.closed == false }) "The bike is busy with a sync." else "Bike not nearby.")
             return Probe(false, log)
         }
@@ -934,7 +948,7 @@ object BikeBle {
                     openLock.unlock()
                 }
             }
-            if (stale) return
+            if (stale) { kotlinx.coroutines.delay(500); continue }   // cancelled here if the screen really left
             if (s == null) {
                 onState(State(Reach.AWAY, null))
                 kotlinx.coroutines.delay(20_000)
@@ -1020,9 +1034,12 @@ object BikeBle {
             say("No paired bike")
             return Probe(false, log)
         }
-        val s = Session(context, bike, say)
+        val (s, shared) = takeSession(context, bike, say) ?: run {
+            say("The bike is busy or not nearby.")
+            return Probe(false, log)
+        }
         return try {
-            withTimeout(60_000) { s.open() }
+            if (shared) { waitForWatcher(s); s.drain() }
             val range = s.request(0x57, 0x13, byteArrayOf(0x00))
             val p = range.payload
             if (p.size < 9 || p[0].toInt() != 0) error("Ride range reply: ${hex(p)}")
@@ -1040,7 +1057,7 @@ object BikeBle {
             say("Stopped: ${e.message}")
             Probe(false, log)
         } finally {
-            s.close()
+            releaseSession(s)
             say("Disconnected.")
         }
     }
