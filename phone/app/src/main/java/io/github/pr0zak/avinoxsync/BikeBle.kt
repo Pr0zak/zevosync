@@ -70,6 +70,7 @@ object BikeBle {
         context: Context,
         bike: BluetoothDevice,
         waitIfBusyMs: Long = 0,
+        onLinkLost: () -> Unit = {},
     ): Pair<Session, Boolean>? {
         // Another sync or command holds the connection: wait for it (a sync
         // waits for a power or charge-limit command), or give up.
@@ -78,7 +79,7 @@ object BikeBle {
             openLock.lock()
             try {
                 val busy = synchronized(sessionLock) { sessionInUse?.closed == false }
-                if (!busy) return openOrShare(context, bike)
+                if (!busy) return openOrShare(context, bike, onLinkLost)
             } finally {
                 openLock.unlock()
             }
@@ -88,7 +89,7 @@ object BikeBle {
     }
 
     /** Under openLock, with nobody holding the connection: share the open one or open one. */
-    private suspend fun openOrShare(context: Context, bike: BluetoothDevice): Pair<Session, Boolean>? {
+    private suspend fun openOrShare(context: Context, bike: BluetoothDevice, onLinkLost: () -> Unit): Pair<Session, Boolean>? {
         val existing = synchronized(sessionLock) {
             activeSession?.takeUnless { it.closed }?.also { sessionInUse = it; closeAfterUse = false }
         }
@@ -101,6 +102,9 @@ object BikeBle {
         } catch (e: kotlinx.coroutines.CancellationException) {
             fresh.close()
             throw e
+        } catch (e: ConnectionLost) {
+            onLinkLost()
+            false
         } catch (e: Exception) {
             false
         }
@@ -108,7 +112,15 @@ object BikeBle {
             fresh.close()
             return null
         }
-        synchronized(sessionLock) { activeSession = fresh; sessionInUse = fresh; closeAfterUse = false }
+        // The link can drop between open() and here: never share a dead session.
+        val live = synchronized(sessionLock) {
+            if (fresh.closed) false else { activeSession = fresh; sessionInUse = fresh; closeAfterUse = false; true }
+        }
+        if (!live) {
+            onLinkLost()
+            fresh.close()
+            return null
+        }
         return fresh to false
     }
 
@@ -124,7 +136,7 @@ object BikeBle {
         val toClose = synchronized(sessionLock) {
             val mine = sessionInUse === s || activeSession === s
             if (sessionInUse === s) sessionInUse = null
-            val keep = activeSession === s && !closeAfterUse && watchers.get() > 0
+            val keep = activeSession === s && !closeAfterUse && watchers.get() > 0 && !s.closed
             if (mine) closeAfterUse = false
             if (!keep && activeSession === s) activeSession = null
             if (keep) null else s
@@ -257,17 +269,22 @@ object BikeBle {
         private var descDone = CompletableDeferred<Boolean>()
         private val frames = Channel<Frame>(Channel.UNLIMITED)
         @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-        val closed get() = frames.isClosedForReceive
+        // isClosedForSend: true the moment the link drops, even while frames are still buffered.
+        val closed get() = frames.isClosedForSend
         private val stream = java.io.ByteArrayOutputStream()
         private var writeChar: BluetoothGattCharacteristic? = null
         var seq = (System.currentTimeMillis() and 0x7FFF).toInt()
         var sawBike = false
+        private val linked = java.util.concurrent.atomic.AtomicBoolean(false)
+        @Volatile private var closing = false
         @Volatile var lastLive: Live? = null
 
         private val cb = object : BluetoothGattCallback() {
             override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
-                if (newState == BluetoothProfile.STATE_CONNECTED) connected.complete(true)
+                if (newState == BluetoothProfile.STATE_CONNECTED) { linked.set(true); connected.complete(true) }
                 else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    // Only a drop we did not ask for (no close()) is logged.
+                    if (linked.getAndSet(false) && !closing) say("Connection lost (status $status).")
                     connected.complete(false); discovered.complete(false); mtuDone.complete(-1); descDone.complete(false)
                     frames.close()
                     synchronized(sessionLock) {
@@ -312,7 +329,9 @@ object BikeBle {
             gatt!!.requestMtu(MTU)
             val mtu = withTimeoutOrNull(5_000) { mtuDone.await() }
             say("MTU ${mtu ?: "unchanged"}.")
+            if (closed) throw ConnectionLost()
             if (!gatt!!.discoverServices() || withTimeoutOrNull(15_000) { discovered.await() } != true) {
+                if (closed) throw ConnectionLost()
                 error("Service discovery failed")
             }
             val svc = gatt!!.getService(SERVICE) ?: error("Bike service FFF0 not found. Services: " +
@@ -328,12 +347,16 @@ object BikeBle {
             if (Build.VERSION.SDK_INT >= 33) gatt!!.writeDescriptor(d, enable)
             else @Suppress("DEPRECATION") run { d.value = enable; gatt!!.writeDescriptor(d) }
             if (withTimeoutOrNull(4_000) { descDone.await() } != true) {
+                if (closed) throw ConnectionLost()
                 say("CCCD write unconfirmed; retrying…")
                 descDone = CompletableDeferred()
                 if (Build.VERSION.SDK_INT >= 33) gatt!!.writeDescriptor(d, enable)
                 else @Suppress("DEPRECATION") run { d.value = enable; gatt!!.writeDescriptor(d) }
-                withTimeoutOrNull(4_000) { descDone.await() }
+                val ok = withTimeoutOrNull(4_000) { descDone.await() } == true
+                if (closed) throw ConnectionLost()
+                say(if (ok) "Notifications on." else "Notifications on (not confirmed).")
             } else say("Notifications on.")
+            if (closed) throw ConnectionLost()
         }
 
         /** Writes one frame without waiting for anything (acks during a download). */
@@ -352,6 +375,7 @@ object BikeBle {
         /** Sends one request and waits for the bike's reply to it. */
         suspend fun request(set: Int, id: Int, payload: ByteArray, timeoutMs: Long = 3_000, dst: Int = BIKE, attempts: Int = 3): Frame {
             repeat(attempts) { attempt ->
+                if (closed) throw ConnectionLost()
                 val s = (seq++) and 0xFFFF
                 val f = encode(s, set, id, payload, dst = dst)
                 Log.i(TAG, "→ %02x/%02x seq=%d %s".format(set, id, s, hex(payload)))
@@ -361,10 +385,13 @@ object BikeBle {
                 } else @Suppress("DEPRECATION") run {
                     ch.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE; ch.value = f; gatt!!.writeCharacteristic(ch)
                 }
-                if (!wrote) say("Write failed (attempt ${attempt + 1}).")
+                if (!wrote) {
+                    if (closed) throw ConnectionLost()
+                    say("Write failed (attempt ${attempt + 1} of $attempts).")
+                }
                 val reply = withTimeoutOrNull(timeoutMs) {
                     while (true) {
-                        val r = frames.receive()
+                        val r = frames.receiveCatching().getOrNull() ?: throw ConnectionLost()
                         if (r.src == dst && r.dst == ME && r.set == set && r.id == id && r.seq == s) return@withTimeoutOrNull r
                     }
                     @Suppress("UNREACHABLE_CODE") null
@@ -382,6 +409,7 @@ object BikeBle {
         }
 
         fun close() {
+            closing = true
             val g = gatt ?: return
             gatt = null
             synchronized(sessionLock) {
@@ -421,6 +449,9 @@ object BikeBle {
     //        acks progress every ~100 ms: type 0xC0 seq 0 [00 <u32 index>]
     //   bike 00/2a type 0x20 [03 <16-byte MD5 of the file>], acked [00]
     private class WrongFile(msg: String) : Exception(msg)
+
+    /** The Bluetooth link dropped: nothing more can be sent on this session. */
+    private class ConnectionLost : Exception("Connection lost")
 
     /** Start/end (unix s) of a stored ride, or null when the bike has no such ride. */
     private suspend fun summary(s: Session, ride: Long): Pair<Long, Long>? {
@@ -586,13 +617,38 @@ object BikeBle {
         onStatus: ((String) -> Unit)? = null,
         onRide: suspend (Download) -> Boolean,
     ): FetchResult {
+        // The link sometimes drops a few seconds after connecting (rider's log,
+        // 2026-12-20: 7 of about 35 syncs); a second connection usually works.
+        val first = fetchOnce(context, have, skip, max, onStatus, onRide)
+        if (first.message != LINK_LOST) return first
+        AppLog.i(TAG, "Connecting again…")
+        kotlinx.coroutines.delay(2_000)
+        val again = fetchOnce(context, have, skip, max, onStatus, onRide)
+        return if (again.message == LINK_LOST) again.copy(message = "bike: not nearby") else again
+    }
+
+    private const val LINK_LOST = "bike: connection lost"
+
+    private suspend fun fetchOnce(
+        context: Context,
+        have: Set<Long>,
+        skip: Set<Long>,
+        max: Int,
+        onStatus: ((String) -> Unit)?,
+        onRide: suspend (Download) -> Boolean,
+    ): FetchResult {
         val say = { m: String -> AppLog.i(TAG, m); Unit }
         val bike = bondedBike(context) ?: return FetchResult(false, 0, emptyList(), "bike: no paired bike")
         onStatus?.invoke("Connecting to bike…")
-        val (s, shared) = takeSession(context, bike, waitIfBusyMs = 30_000)
+        var lostOnOpen = false
+        val (s, shared) = takeSession(context, bike, waitIfBusyMs = 30_000) { lostOnOpen = true }
             ?: return FetchResult(
                 false, 0, emptyList(),
-                if (synchronized(sessionLock) { sessionInUse?.closed == false }) "bike: busy" else "bike: not nearby",
+                when {
+                    lostOnOpen -> LINK_LOST
+                    synchronized(sessionLock) { sessionInUse?.closed == false } -> "bike: busy"
+                    else -> "bike: not nearby"
+                },
             )
         var got = 0
         val failed = mutableListOf<Long>()
@@ -611,18 +667,20 @@ object BikeBle {
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (s.closed) return FetchResult(false, 0, emptyList(), LINK_LOST)
                 val awake = orNull {
                     s.send(encode((s.seq++) and 0xFFFF, 0x57, 0x0a, byteArrayOf(0x00), dst = 0x27))
                     waitOn(s, wantOn = true, ms = 6_000)
                 } ?: false
+                if (s.closed) return FetchResult(false, 0, emptyList(), LINK_LOST)
                 if (awake) {
                     val res = orNull { s.request(0x57, 0x13, byteArrayOf(0x00), timeoutMs = 4_000).payload }
                     if (res != null) res
-                    else return FetchResult(false, 0, emptyList(), "bike: busy")
+                    else return FetchResult(false, 0, emptyList(), if (s.closed) LINK_LOST else "bike: busy")
                 } else if (s.sawBike) {
                     val retry = orNull { s.request(0x57, 0x13, byteArrayOf(0x00), timeoutMs = 5_000).payload }
                     if (retry != null) retry
-                    else return FetchResult(false, 0, emptyList(), "bike: busy")
+                    else return FetchResult(false, 0, emptyList(), if (s.closed) LINK_LOST else "bike: busy")
                 } else {
                     return FetchResult(false, 0, emptyList(), "bike: off")
                 }
@@ -701,8 +759,16 @@ object BikeBle {
     }
 
     /** True when the drive unit answers (the bike is switched on). */
-    private suspend fun isOn(s: Session): Boolean =
-        orNull { s.request(0x57, 0x13, byteArrayOf(0x00), timeoutMs = 1_500) } != null
+    private suspend fun isOn(s: Session): Boolean = try {
+        s.request(0x57, 0x13, byteArrayOf(0x00), timeoutMs = 1_500)
+        true
+    } catch (e: ConnectionLost) {
+        throw e                                  // a dropped link says nothing about the bike
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        false
+    }
 
     private suspend fun waitOn(s: Session, wantOn: Boolean, ms: Long): Boolean {
         val until = System.currentTimeMillis() + ms
@@ -979,6 +1045,7 @@ object BikeBle {
                         // means the drive unit has stopped; one quick check confirms.
                         if (System.currentTimeMillis() - lastStatus > 3_000) {
                             val on = orNull { s.request(0x57, 0x13, byteArrayOf(0x00), timeoutMs = 1_200, attempts = 1) } != null
+                            if (!on && s.closed) break
                             onState(State(if (on) Reach.ON else Reach.OFF, null))
                             lastStatus = System.currentTimeMillis()
                         }
