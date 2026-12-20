@@ -54,7 +54,12 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 }
             }
             if (!res.alreadyRunning) {
-                runCatching { Updater.dailyCheck(applicationContext) }
+                try {
+                    Updater.dailyCheck(applicationContext)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                }
                 try {
                     io.github.pr0zak.avinoxsync.store.Backup.daily(applicationContext)
                 } catch (e: kotlinx.coroutines.CancellationException) {

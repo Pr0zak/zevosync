@@ -44,6 +44,79 @@ object BikeBle {
     // the live watcher and a sync never each open their own. Two connections
     // at once slowed ride downloads to about a fifth (rider's log, 2026-12-19).
     private val openLock = kotlinx.coroutines.sync.Mutex()
+    // The session the watcher is reading right now (one loop pass), so a sync
+    // can wait for it to step off before it sends its own requests.
+    private var watcherOn: Session? = null
+    // Counts disconnect() calls: a watcher that finishes opening after one
+    // closes its connection instead of keeping it.
+    private var disconnectGen = 0L
+
+    /** Like runCatching, but a cancelled coroutine stays cancelled. */
+    private inline fun <T> orNull(block: () -> T): T? = try {
+        block()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
+     * Takes the shared connection for a sync or a command: shares the open one
+     * or opens one and makes it the shared one, marked in use so the watcher
+     * stays off it and disconnect() keeps it. Null when no connection could be
+     * opened, or (with [refuseIfBusy]) when another user holds it.
+     */
+    private suspend fun takeSession(
+        context: Context,
+        bike: BluetoothDevice,
+        say: (String) -> Unit,
+        refuseIfBusy: Boolean = false,
+    ): Pair<Session, Boolean>? {
+        openLock.lock()
+        try {
+            val existing = synchronized(sessionLock) {
+                if (refuseIfBusy && sessionInUse?.closed == false) return null
+                activeSession?.takeUnless { it.closed }?.also { sessionInUse = it; closeAfterUse = false }
+            }
+            if (existing != null) return existing to true
+            val fresh = Session(context, bike, say)
+            val opened = try {
+                withTimeoutOrNull(25_000) { fresh.open(); true } ?: false
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                fresh.close()
+                throw e
+            } catch (e: Exception) {
+                false
+            }
+            if (!opened) {
+                fresh.close()
+                return null
+            }
+            synchronized(sessionLock) { activeSession = fresh; sessionInUse = fresh; closeAfterUse = false }
+            return fresh to false
+        } finally {
+            openLock.unlock()
+        }
+    }
+
+    /** Waits (up to 10 s) until the watcher has finished its pass over [s]. */
+    private suspend fun waitForWatcher(s: Session) {
+        withTimeoutOrNull(10_000) {
+            while (synchronized(sessionLock) { watcherOn === s }) kotlinx.coroutines.delay(50)
+        }
+    }
+
+    /** Gives back a session from [takeSession]: kept for a running watcher, closed otherwise. */
+    private fun releaseSession(s: Session) {
+        val toClose = synchronized(sessionLock) {
+            if (sessionInUse === s) sessionInUse = null
+            val keep = activeSession === s && !closeAfterUse && watchers.get() > 0
+            closeAfterUse = false
+            if (!keep && activeSession === s) activeSession = null
+            if (keep) null else s
+        }
+        toClose?.close()
+    }
 
     // A limit the bike just confirmed: the live loop takes it straight away
     // instead of reporting its cached value until the next 5-minute read.
@@ -51,6 +124,7 @@ object BikeBle {
 
     fun disconnect() {
         val toClose = synchronized(sessionLock) {
+            disconnectGen++
             val s = activeSession
             if (s != null && s === sessionInUse) {
                 // A sync is downloading over it: keep it (so nothing opens a
@@ -498,36 +572,15 @@ object BikeBle {
         val say = { m: String -> AppLog.i(TAG, m); Unit }
         val bike = bondedBike(context) ?: return FetchResult(false, 0, emptyList(), "bike: no paired bike")
         onStatus?.invoke("Connecting to bike…")
-        // Under openLock: share the watcher's connection, or open one and make
-        // it the shared one, so the watcher waits instead of opening another.
-        val existing: Session?
-        val s: Session
-        openLock.lock()
-        try {
-            existing = synchronized(sessionLock) {
-                activeSession?.takeUnless { it.closed }?.also { sessionInUse = it; closeAfterUse = false }
-            }
-            s = existing ?: Session(context, bike, say).also { fresh ->
-                try {
-                    withTimeout(25_000) { fresh.open() }
-                } catch (e: Exception) {
-                    fresh.close()
-                    if (e is kotlinx.coroutines.CancellationException) throw e
-                    return FetchResult(false, 0, emptyList(), "bike: not nearby")
-                }
-                synchronized(sessionLock) { activeSession = fresh; sessionInUse = fresh; closeAfterUse = false }
-            }
-        } finally {
-            openLock.unlock()
-        }
+        val (s, shared) = takeSession(context, bike, say)
+            ?: return FetchResult(false, 0, emptyList(), "bike: not nearby")
         var got = 0
         val failed = mutableListOf<Long>()
         return try {
-            if (existing != null) {
-                // The watcher checks once a second (its reads take up to 1.2 s)
-                // whether a sync took the connection; let it step off first, so
-                // it does not take the bike's answers to the requests below.
-                kotlinx.coroutines.delay(1_500)
+            if (shared) {
+                // Let the watcher finish its pass first, so it does not take
+                // the bike's answers to the requests below.
+                waitForWatcher(s)
                 s.drain()
             }
             // With the bike switched off its Bluetooth part still accepts the
@@ -535,17 +588,19 @@ object BikeBle {
             onStatus?.invoke("Checking bike rides…")
             val p = try {
                 s.request(0x57, 0x13, byteArrayOf(0x00), timeoutMs = 3_000).payload
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                val awake = runCatching {
+                val awake = orNull {
                     s.send(encode((s.seq++) and 0xFFFF, 0x57, 0x0a, byteArrayOf(0x00), dst = 0x27))
                     waitOn(s, wantOn = true, ms = 6_000)
-                }.getOrDefault(false)
+                } ?: false
                 if (awake) {
-                    val res = runCatching { s.request(0x57, 0x13, byteArrayOf(0x00), timeoutMs = 4_000).payload }.getOrNull()
+                    val res = orNull { s.request(0x57, 0x13, byteArrayOf(0x00), timeoutMs = 4_000).payload }
                     if (res != null) res
                     else return FetchResult(false, 0, emptyList(), "bike: busy")
                 } else if (s.sawBike) {
-                    val retry = runCatching { s.request(0x57, 0x13, byteArrayOf(0x00), timeoutMs = 5_000).payload }.getOrNull()
+                    val retry = orNull { s.request(0x57, 0x13, byteArrayOf(0x00), timeoutMs = 5_000).payload }
                     if (retry != null) retry
                     else return FetchResult(false, 0, emptyList(), "bike: busy")
                 } else {
@@ -581,23 +636,27 @@ object BikeBle {
                     onStatus?.invoke("Downloading ride $ride$stepPrefix…")
                     // The official app retries once when the bike offers the
                     // wrong file after a select; so do we.
+                    // withTimeoutOrNull: running out of time fails this ride; a
+                    // cancelled sync (CancellationException) stops the whole sync.
                     val d = try {
-                        withTimeout(DOWNLOAD_LIMIT_MS) {
+                        withTimeoutOrNull(DOWNLOAD_LIMIT_MS) {
                             download(s, ride, say) { pct ->
                                 onStatus?.invoke("Downloading ride $ride$stepPrefix ($pct%)…")
                             }
                         }
                     } catch (e: WrongFile) {
                         say("ride $ride: ${e.message}; retrying")
-                        withTimeout(DOWNLOAD_LIMIT_MS) {
+                        withTimeoutOrNull(DOWNLOAD_LIMIT_MS) {
                             download(s, ride, say) { pct ->
                                 onStatus?.invoke("Downloading ride $ride$stepPrefix ($pct%)…")
                             }
                         }
-                    }
+                    } ?: error("Timed out after ${DOWNLOAD_LIMIT_MS / 60_000} minutes")
                     if (!d.md5Ok) error("MD5 mismatch")
                     onStatus?.invoke("Saving ride $ride$stepPrefix…")
                     if (onRide(d)) got++ else failed += ride
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     say("ride $ride: ${e.message}")
                     failed += ride
@@ -617,14 +676,7 @@ object BikeBle {
         } catch (e: Exception) {
             FetchResult(true, got, failed, "bike: ${e.message}", live = s.lastLive)
         } finally {
-            val toClose = synchronized(sessionLock) {
-                if (sessionInUse === s) sessionInUse = null
-                // Keep it for a watcher that is still running; otherwise close it.
-                val keep = activeSession === s && !closeAfterUse && watchers.get() > 0
-                closeAfterUse = false
-                if (keep) null else s
-            }
-            toClose?.close()
+            releaseSession(s)
         }
     }
 
@@ -702,22 +754,27 @@ object BikeBle {
             say("No paired bike")
             return Probe(false, log)
         }
-        val existing = activeSession?.takeUnless { it.closed }
-        val s = existing ?: Session(context, bike, say)
+        if (synchronized(sessionLock) { sessionInUse?.closed == false }) {
+            say("The bike is busy with a sync.")
+            return Probe(false, log)
+        }
+        val (s, shared) = takeSession(context, bike, say, refuseIfBusy = true) ?: run {
+            say(if (synchronized(sessionLock) { sessionInUse?.closed == false }) "The bike is busy with a sync." else "Bike not nearby.")
+            return Probe(false, log)
+        }
         return try {
-            if (existing == null) {
-                withTimeout(25_000) { s.open() }
-            } else {
+            if (shared) {
+                waitForWatcher(s)
                 s.drain()
             }
             Probe(block(s, say), log)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             say(e.message ?: "Bluetooth error with the bike.")
             Probe(false, log)
         } finally {
-            if (existing == null) {
-                s.close()
-            }
+            releaseSession(s)
         }
     }
 
@@ -766,8 +823,8 @@ object BikeBle {
     }
 
     /** Reads the bike's max charge limit % (57/07 sub 26 from 0x0b), or null on timeout/error. */
-    private suspend fun readChargeLimit(s: Session): Int? = try {
-        val p = s.request(0x57, 0x07, byteArrayOf(0x26), timeoutMs = 1_500, dst = 0x0b).payload
+    private suspend fun readChargeLimit(s: Session, attempts: Int = 3): Int? = try {
+        val p = s.request(0x57, 0x07, byteArrayOf(0x26), timeoutMs = 1_500, dst = 0x0b, attempts = attempts).payload
         if (p.size >= 4 && p[0].toInt() == 0 && p[1].toInt() == 0x26) p[3].toInt() and 0xFF else null
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
@@ -848,24 +905,37 @@ object BikeBle {
             // its frames here would take chunks the download needs.
             val busy = synchronized(sessionLock) { sessionInUse?.takeUnless { it.closed } }
             if (busy != null) { kotlinx.coroutines.delay(1_000); continue }
-            val s = try {
+            var stale = false
+            val s: Session? = run {
                 openLock.lock()
                 try {
-                    activeSession?.takeUnless { it.closed } ?: Session(context, bike) { AppLog.i(TAG, it) }.also { fresh ->
-                        try {
-                            withTimeout(15_000) { fresh.open() }
-                        } catch (e: Exception) {
-                            fresh.close()
-                            throw e
-                        }
-                        synchronized(sessionLock) { activeSession = fresh }
+                    val gen = synchronized(sessionLock) {
+                        activeSession?.takeUnless { it.closed }?.let { return@run it }
+                        disconnectGen
                     }
+                    val fresh = Session(context, bike) { AppLog.i(TAG, it) }
+                    // withTimeoutOrNull: a connect that runs out of time is
+                    // "away", not a cancelled watcher.
+                    val opened = try {
+                        withTimeoutOrNull(15_000) { fresh.open(); true } ?: false
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        fresh.close()
+                        throw e
+                    } catch (e: Exception) {
+                        false
+                    }
+                    if (!opened) { fresh.close(); return@run null }
+                    synchronized(sessionLock) {
+                        // The screen let go while this was connecting: do not keep it.
+                        if (disconnectGen != gen) stale = true else activeSession = fresh
+                    }
+                    if (stale) { fresh.close(); null } else fresh
                 } finally {
                     openLock.unlock()
                 }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
+            }
+            if (stale) return
+            if (s == null) {
                 onState(State(Reach.AWAY, null))
                 kotlinx.coroutines.delay(20_000)
                 continue
@@ -879,28 +949,34 @@ object BikeBle {
                 // Check straight away rather than after the first quiet spell.
                 var lastStatus = 0L
                 while (true) {
-                    if (inUse(s)) break                 // a sync took it over; wait above
-                    val f = s.next(1_000)
-                    if (f == null && s.closed) break
-                    // Status pushes come about once a second: 3 s without one
-                    // means the drive unit has stopped; one quick check confirms.
-                    if (System.currentTimeMillis() - lastStatus > 3_000) {
-                        val on = runCatching { s.request(0x57, 0x13, byteArrayOf(0x00), timeoutMs = 1_200, attempts = 1) }.isSuccess
-                        onState(State(if (on) Reach.ON else Reach.OFF, null))
+                    // One pass: marked as reading, unless a sync took the connection.
+                    val go = synchronized(sessionLock) { if (sessionInUse === s) false else { watcherOn = s; true } }
+                    if (!go) break                      // a sync took it over; wait above
+                    try {
+                        val f = s.next(1_000)
+                        if (f == null && s.closed) break
+                        // Status pushes come about once a second: 3 s without one
+                        // means the drive unit has stopped; one quick check confirms.
+                        if (System.currentTimeMillis() - lastStatus > 3_000) {
+                            val on = orNull { s.request(0x57, 0x13, byteArrayOf(0x00), timeoutMs = 1_200, attempts = 1) } != null
+                            onState(State(if (on) Reach.ON else Reach.OFF, null))
+                            lastStatus = System.currentTimeMillis()
+                        }
+                        if (f == null || f.src != BIKE || f.set != 0x57 || f.id != 0x09) continue
                         lastStatus = System.currentTimeMillis()
+                        val live = parseLive(f.payload) ?: continue
+                        // Debug builds: the status bytes after the GPS position, to map new fields.
+                        if (BuildConfig.DEBUG) Log.d(TAG, "live18+ " + hex(f.payload.copyOfRange(18, f.payload.size), 64))
+                        confirmedLimit?.let { limit = it; limitAt = System.currentTimeMillis(); confirmedLimit = null }
+                        // Charge limit changes rarely: re-read it every 5 minutes.
+                        if (System.currentTimeMillis() - limitAt > 300_000) {
+                            limit = readChargeLimit(s, attempts = 1) ?: limit
+                            limitAt = System.currentTimeMillis()
+                        }
+                        onState(State(Reach.ON, live.copy(chargeLimit = limit)))
+                    } finally {
+                        synchronized(sessionLock) { if (watcherOn === s) watcherOn = null }
                     }
-                    if (f == null || f.src != BIKE || f.set != 0x57 || f.id != 0x09) continue
-                    lastStatus = System.currentTimeMillis()
-                    val live = parseLive(f.payload) ?: continue
-                    // Debug builds: the status bytes after the GPS position, to map new fields.
-                    if (BuildConfig.DEBUG) Log.d(TAG, "live18+ " + hex(f.payload.copyOfRange(18, f.payload.size), 64))
-                    confirmedLimit?.let { limit = it; limitAt = System.currentTimeMillis(); confirmedLimit = null }
-                    // Charge limit changes rarely: re-read it every 5 minutes.
-                    if (System.currentTimeMillis() - limitAt > 300_000) {
-                        limit = readChargeLimit(s) ?: limit
-                        limitAt = System.currentTimeMillis()
-                    }
-                    onState(State(Reach.ON, live.copy(chargeLimit = limit)))
                 }
                 if (inUse(s)) continue
                 onState(State(Reach.AWAY, null))
