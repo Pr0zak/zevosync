@@ -45,6 +45,21 @@ class PhoneAiTest {
         assertEquals(listOf("shock_lsr" to 4), got("rear_kick, rear_packs"))
     }
 
+    @Test fun the_end_the_rider_names_wins() {
+        fun ids(reply: String, wish: String) = PhoneAi.atEnd(PhoneAi.goals(reply), PhoneAi.end(wish)).map { it.id }
+        assertEquals(listOf("front_bottoms"), ids("rear_bottoms", "The fork bottoms out on drops"))
+        assertEquals(listOf("rear_packs"), ids("front_slow", "Back end stays down over bumps"))
+        assertEquals(listOf("front_bouncy"), ids("rear_kick", "The fork springs back at me"))
+        // Both ends or neither named: the model's word stands.
+        assertEquals(listOf("rear_kick"), ids("rear_kick", "The fork is fine but the rear kicks"))
+        assertEquals(listOf("rear_kick"), ids("rear_kick", "It throws me forward"))
+        // Felt at the front, fixed at the rear.
+        assertEquals(listOf("rear_squat"), ids("rear_squat", "The front wheel lifts on climbs"))
+        val a = PhoneAi.build(PhoneAi.goals("plush"), setup, kit, PhoneAi.end("Make the fork plusher"))
+        assertEquals(listOf("fork_hsc" to 7), a.changes.map { it.setting to it.to })
+        assertEquals("Understood as: a plusher ride (front).", a.summary)
+    }
+
     @Test fun limits_and_unset_dials_are_said_not_guessed() {
         val s = JSONObject(setup.toString()).apply { getJSONObject("fork").put("lsc", 0); getJSONObject("shock").put("lsc", -1) }
         val a = PhoneAi.build(PhoneAi.goals("support"), s, kit)

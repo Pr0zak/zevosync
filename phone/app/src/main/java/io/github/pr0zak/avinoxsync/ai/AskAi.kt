@@ -279,7 +279,14 @@ How to tune:
         }
     }
 
-    /** Clamp each change to its adjuster's range (air in the part's pump steps); drop no-ops and repeats. */
+    /** The most one answer may move a dial (clicks) or the air (share of the pressure set now). */
+    private const val MAX_CLICKS = 3
+    private const val MAX_AIR = 0.2
+
+    /**
+     * Clamp each change to its adjuster's range (air in the part's pump steps) and to a small step from where it
+     * is now; drop no-ops and repeats. The prompt asks for small changes, but nothing makes the model keep to it.
+     */
     internal fun clean(changes: List<JSONObject>, setup: JSONObject, kit: Kit): List<Change> {
         val specs = settings(kit, setup)
         val out = LinkedHashMap<String, Change>()
@@ -294,8 +301,17 @@ How to tune:
             var to = raw.toInt().coerceIn(spec.lo, spec.hi)
             // For a 5 psi step, to / 5 never ends in .5 for a whole number, so this matches Python's round().
             if (spec.step > 1) to = ((to / spec.step.toDouble()).roundToInt() * spec.step).coerceIn(spec.lo, spec.hi)
+            var why = c.optString("why").take(600)
+            if (cur != null) {
+                val most = if (spec.key == "psi") ((cur * MAX_AIR / spec.step).toInt() * spec.step).coerceAtLeast(spec.step) else MAX_CLICKS
+                // The range comes last: a value saved outside it still ends up inside.
+                val near = to.coerceIn(cur - most, cur + most).coerceIn(spec.lo, spec.hi)
+                // The answer's own words may name the larger change.
+                if (near != to) why = "$why The answer said $to; one change is limited to $most ${spec.unit}.".trim()
+                to = near
+            }
             if (cur == to) continue
-            out[name] = Change(name, spec.label, spec.side, spec.key, cur, to, spec.unit, c.optString("why").take(600))
+            out[name] = Change(name, spec.label, spec.side, spec.key, cur, to, spec.unit, why)
         }
         return out.values.toList()
     }

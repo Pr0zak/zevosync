@@ -18,8 +18,8 @@ class AskAiTest {
     @Test fun clamps_rounds_and_drops_no_ops() {
         val out = AskAi.clean(
             listOf(
-                ch("fork_lsc", 40),        // above 16 → 16
-                ch("fork_hsc", -3),        // below 0 → 0
+                ch("fork_lsc", 40),        // above 16 → 16, then 3 clicks from 8 → 11
+                ch("fork_hsc", -3),        // below 0 → 0, then 3 clicks from 4 → 1
                 ch("shock_psi", 203),      // 5 psi steps → 205
                 ch("shock_psi", 207),      // a repeat: the last one wins → 205 (207/5=41.4)
                 ch("fork_psi", 90),        // unchanged → dropped
@@ -28,9 +28,22 @@ class AskAiTest {
             ),
             setup, kit,
         )
-        assertEquals(listOf("fork_lsc" to 16, "fork_hsc" to 0, "shock_psi" to 205), out.map { it.setting to it.to })
+        assertEquals(listOf("fork_lsc" to 11, "fork_hsc" to 1, "shock_psi" to 205), out.map { it.setting to it.to })
         assertEquals(8, out[0].from)
         assertEquals("Fork LSC", out[0].label)
+        assertEquals("w The answer said 16; one change is limited to 3 clicks.", out[0].why)
+        assertEquals("w", out[2].why)
+    }
+
+    @Test fun air_moves_by_a_fifth_at_most_and_ranges_still_win() {
+        assertEquals(listOf("fork_psi" to 108, "shock_psi" to 160),
+            AskAi.clean(listOf(ch("fork_psi", 140), ch("shock_psi", 100)), setup, kit).map { it.setting to it.to })
+        // A saved value outside the range comes back inside it, also when that is a large step.
+        val odd = JSONObject(setup.toString()).apply { getJSONObject("fork").put("lsc", 30) }
+        assertEquals(listOf(16), AskAi.clean(listOf(ch("fork_lsc", 10)), odd, kit).map { it.to })
+        // A dial that is not set has nothing to count from.
+        val unset = JSONObject(setup.toString()).apply { getJSONObject("fork").put("lsc", -1) }
+        assertEquals(listOf(12), AskAi.clean(listOf(ch("fork_lsc", 12)), unset, kit).map { it.to })
     }
 
     @Test fun prompt_names_the_bikes_parts_and_ranges() {

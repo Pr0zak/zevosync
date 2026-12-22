@@ -154,7 +154,8 @@ Suspension → Ask AI. Two AIs can answer:
 With a key saved, Claude answers unless Gemini Nano is picked at the top of the page.
 Gemini Nano only matches the words to a list of known suspension problems; the app
 then picks the dial and the direction. Claude suggests the changes itself. Every
-suggestion is held inside the range of its dial.
+suggestion is held inside the range of its dial, and one answer
+moves a dial by at most 3 clicks and the air by at most 20%.
 
 The Anthropic key (platform.claude.com → API Keys) is checked with
 Anthropic, kept encrypted on the phone, and never shown in full again. Each question
