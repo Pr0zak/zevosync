@@ -197,11 +197,11 @@ class BikeModel internal constructor(
             val st = state
             return if (DemoFlags.plugged) {
                 (st?.live ?: BikeBle.Live(prefs.lastLiveBattery.coerceAtLeast(0), false, "Off", false, 25f, 24f, null, null))
-                    .copy(charging = false, plugged = true, chargeW = 0, chargeLimit = 80)
+                    .copy(charging = false, chargeLeftS = 0, chargeLimit = 80)
                     .let { if (DemoFlags.battery >= 0) it.copy(batteryPct = DemoFlags.battery) else it }
             } else if (DemoFlags.charging) {
                 val demo = (st?.live ?: BikeBle.Live(prefs.lastLiveBattery.coerceAtLeast(0), true, "Off", false, 25f, 24f, null, null))
-                    .copy(charging = true, plugged = true, chargeW = 561, chargeLimit = 80)
+                    .copy(charging = true, chargeLeftS = 1_500, chargeLimit = 80)
                 if (DemoFlags.battery >= 0) demo.copy(batteryPct = DemoFlags.battery) else demo
             } else if (DemoFlags.discharging) {
                 BikeBle.Live(DemoFlags.battery.coerceAtLeast(0), false, "Trail", false, 31f, 38f, null, null, chargeLimit = 80)

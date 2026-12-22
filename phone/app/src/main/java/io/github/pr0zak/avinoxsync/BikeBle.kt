@@ -880,10 +880,11 @@ object BikeBle {
         val at: Long = System.currentTimeMillis(),
         /** Max charge limit %, the Avinox Ride app's setting (57/07 sub 26 from 0x0b). */
         val chargeLimit: Int? = null,
-        /** Charger connected (byte 61 non-zero; 3 when plugged in, 2026-10-14). */
-        val plugged: Boolean = false,
-        /** u16 at bytes 58-59 while charging, ~600: likely charging power in W (unconfirmed). */
-        val chargeW: Int = 0,
+        /**
+         * Seconds until the battery reaches the max charge (u16 at bytes 58-59), 0 when not
+         * charging. The bike reports 60 as its lowest value while charging, also at the limit.
+         */
+        val chargeLeftS: Int = 0,
     )
 
     private val ASSIST = mapOf(0 to "Off", 1 to "Eco", 2 to "Trail", 3 to "Turbo", 4 to "Auto", 5 to "Boost")
@@ -903,8 +904,9 @@ object BikeBle {
             tempB = bb.getFloat(51),
             lat = if (lat != null && lon != null) lat else null,
             lon = if (lat != null && lon != null) lon else null,
-            plugged = p.size > 61 && p[61].toInt() != 0,
-            chargeW = if (p.size > 59) (p[58].toInt() and 0xFF) or ((p[59].toInt() and 0xFF) shl 8) else 0,
+            // Byte 61 is the ride recording state, not the charger. No byte is known to show a
+            // charger that is connected but not charging (docs/FINDINGS.md §2).
+            chargeLeftS = if (p.size > 59) (p[58].toInt() and 0xFF) or ((p[59].toInt() and 0xFF) shl 8) else 0,
         )
     }
 
@@ -918,7 +920,7 @@ object BikeBle {
         null
     }
 
-    /** Returns the latest live reading from [s], waiting briefly if none arrived yet, with chargeLimit when plugged or charging. */
+    /** Returns the latest live reading from [s], waiting briefly if none arrived yet, with the max charge limit. */
     private suspend fun readLive(s: Session): Live? {
         var live = s.lastLive
         if (live == null) {
@@ -933,7 +935,8 @@ object BikeBle {
             }
         }
         val l = live ?: return null
-        return if (l.plugged || l.charging) l.copy(chargeLimit = readChargeLimit(s)) else l
+        // Read when not charging too: the bike stops at the limit, and that is how a finished charge is recognised.
+        return l.copy(chargeLimit = readChargeLimit(s))
     }
 
     enum class Reach { ON, OFF, AWAY }

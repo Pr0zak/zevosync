@@ -5,7 +5,7 @@ the **Avinox Ride** Android app (`com.avinox.ride`, v1.4.3), on the owner's own
 bike and phone. ZevoSync is built on these findings. This is an independent
 project, not affiliated with or endorsed by DJI or Avinox.
 
-Last updated: 2026-12-17.
+Last updated: 2026-12-22.
 
 ## What comes live and what comes after the ride
 
@@ -15,7 +15,7 @@ account, and Avinox Ride does not need to be running.
 **Live, about once a second** (message `57/09`, §2):
 
 - battery %
-- charging, charger plugged in, and charging power
+- charging, time left to the max charge, and whether a ride is being recorded
 - the bike's GPS position
 - assist mode (Off, Eco, Trail, Turbo, Auto, Boost)
 - HR assist on/off
@@ -26,12 +26,14 @@ distance, altitude, heart rate, rider energy and odometer. The bike records
 each ride itself and stores it as a file. The phone downloads the file over
 BLE once the ride is finished (§3, §4).
 
-**Not tested yet:** whether speed or power also stream live while a ride is
-being recorded. All captures so far were made on a stand with no ride
-recording, and pedalling, shifting, braking, Boost and Walk assist sent
-nothing new. Avinox Ride itself wrote ride files long after the rides
-(rides of Oct 12 were written Oct 13), which suggests it downloads them
-afterwards too.
+**Speed, cadence and power are not pushed live to ZevoSync.** Checked on
+2026-12-22 with an 80-second recorded ride while ZevoSync was in front: the
+bike kept sending the same status messages about once a second, and none of
+their bytes carried speed, cadence, power, torque or gear when compared with
+the ride file. The GPS position does update while riding (0.7 m mean
+difference from the ride file), so an approximate speed can be worked out from
+it. Not tested: whether Avinox Ride asks for more than ZevoSync does during a
+ride.
 
 ## 1. Connecting
 
@@ -71,10 +73,32 @@ switched on.
 | 2–17 | two f64 LE, longitude then latitude (−361.0 until the bike has a fix) |
 | 14 bit 0 | HR assist on/off |
 | 47, 51 | f32 LE temperatures in °C (drive unit, battery) |
-| 56 | noisy analog value (48–68); unknown |
+| 56 | noisy value, unknown. 2026-12-22: 37–58 at rest, 67–85 from the start of the recording until pedalling stopped, then about 44–57. High even while standing still before setting off, so not speed or power |
 | 57 | assist mode: 0 Off, 1 Eco, 2 Trail, 3 Turbo, 4 Auto, 5 Boost |
-| 58–59 | u16 LE ≈ 560–634 while charging, 0 otherwise; read as charging power in W (unconfirmed) |
-| 61 | charger connected (3 plugged in, 0 not) |
+| 58–59 | u16 LE: seconds left until the max charge, 0 when not charging. The lowest value while charging is 60, also sent when the battery is already at or above the limit |
+| 60 | 0 normally; 1 for a few seconds after switching on and after a recording ends, 2 also seen once; unknown |
+| 61 | ride recording: 0 not recording, 1 or 3 recording. Starts at 1 and changed to 3 after 39 s and 126 s in two rides; the reason is unknown |
+
+Byte 61 was read as "charger connected" until 2026-12-22. It matches the start
+and end of rides 1077 and 1089 and the start of ride 1076, and it was 1 and
+then 3 during a ride with no charger connected. The October charging test ran
+while ride 1076 was being recorded.
+
+Bytes 58–59 were read as charging power in W until 2026-12-22. In October they
+fell from 902 to 762 in 134 s with the limit at 80 %, and went to 60 when the
+limit was set to 70 % with the battery at 70 %. On 2026-12-22, at 79 %, they
+read 3030 with the limit at 95 % and 60 with the limit at 70 %.
+
+A connected charger that is not charging has not been found in any message.
+With the battery above the limit and the charger plugged in, no `57/09` byte
+except the noisy byte 56 changed until the limit was raised. Charging started
+about 2 s after that.
+
+`57/0b` (7 bytes) comes with nearly every `57/09` since 2026-12-22 and is
+absent from the October captures. It is all 0 when not charging, parked or
+riding. While charging, bytes 1–2 (u16 LE) fell from 428 to 389 in 20 s and
+went to 0 about 2 s before charging stopped, byte 3 was 60 and byte 6 was 1.
+What bytes 1–3 measure is unknown.
 
 `57/23` (11 bytes) is an event push; its byte 4 also flips with HR assist.
 `21/06` is a 1 Hz heartbeat counter.
@@ -97,8 +121,11 @@ the `cloud_ride_rec_*.proto` files Avinox Ride saves.
 
 On each connect Avinox Ride also sets the bike's clock (`00/4a`, UTC
 y/m/d/h/m) and sends `07/45` (39 bytes with the account ID and the account
-e-mail in plain text). ZevoSync does not need either. Never publish captures:
-they contain that e-mail.
+e-mail in plain text). ZevoSync sends neither, and downloads work without them.
+On 2026-12-22 the bike's clock was 150 s behind the phone, so ride start and
+end times were 150 s early. In October it was about 16 s behind.
+
+Never publish captures: they contain that e-mail.
 
 ## 4. Ride file format
 
@@ -176,12 +203,12 @@ woken.
 ## 6. Not yet understood
 
 - `57/90` pages `00`–`13` and most `57/07` sub-pages: settings read on
-  connect. Pages `03 04 05 06 10` (74 bytes) look like support curves per
-  assist mode.
+  connect. Pages `03 04 05 06 10` (74 bytes) may be support curves per
+  assist mode (not checked).
 - `57/07` sub `32` → `0x05`: a u16 at bytes 3–4 moved 738 → 740 → 739 around
   charging (pack voltage or energy?).
-- `00/4f` (233/265 bytes) and `00/01` (30 bytes, version info in ASCII): look
-  like status and info dumps.
+- `00/4f` (233/265 bytes) and `00/01` (30 bytes, version info in ASCII):
+  contents not decoded.
 
 ## 7. Other routes looked at
 
@@ -197,7 +224,8 @@ woken.
 - **App logs** (`files/logs/*.log`): encrypted.
 - **Export from Avinox Ride:** none; it only syncs to Strava and Komoot.
 - **ANT+:** owners report the bike does not broadcast an e-bike profile to
-  Garmin head units; ANT+ seems to be for sensors such as HR straps.
+  Garmin head units; what the bike uses ANT+ for
+  is not confirmed.
 - **Emulator:** Avinox Ride is 32-bit ARM only, has a Play licence check, and
   the emulator has no Bluetooth.
 - **EU Data Act request** (support@avinox-ebike.com): a one-off export as

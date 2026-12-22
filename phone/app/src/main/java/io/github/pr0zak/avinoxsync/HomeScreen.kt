@@ -36,7 +36,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.Power
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.CircularProgressIndicator
@@ -146,6 +145,13 @@ fun HomeScreen(
 
 // ---------------------------------------------------------------- battery
 
+/** The bike's lowest value while charging is 60 s, which it also sends at the limit, so no time is shown for it. */
+internal fun chargingText(leftS: Int): String {
+    if (leftS <= 60) return "Charging"
+    val min = (leftS + 30) / 60
+    return if (min < 60) "Charging · $min min left" else "Charging · ${min / 60} h ${min % 60} min left"
+}
+
 @Composable
 private fun BatteryHero(m: BikeModel) {
     val c = Avx.c
@@ -153,7 +159,9 @@ private fun BatteryHero(m: BikeModel) {
     val live = m.live
     val pct = b.pct
     val charging = live?.charging == true
-    val ready = live != null && live.plugged && !live.charging
+    // The bike does not report a connected charger while it is not charging, so only the level is known.
+    val limit = live?.chargeLimit?.takeIf { it in 1..100 }
+    val atLimit = live != null && !live.charging && limit != null && live.batteryPct >= limit
     val ppm = m.pctPerMile()
     // The level colour blends smoothly: green above 45%, to amber by 30%, to red by 15%.
     val levelTarget = when {
@@ -165,8 +173,8 @@ private fun BatteryHero(m: BikeModel) {
         else -> c.crit
     }
     val level by androidx.compose.animation.animateColorAsState(levelTarget, tween(600), label = "level")
-    // The bike is on and using the battery: not charging, not plugged in.
-    val draining = live != null && !live.charging && !live.plugged
+    // The bike is on and not charging.
+    val draining = live != null && !live.charging && !atLimit
     val still = rememberReduceMotion()
     val pulse = rememberInfiniteTransition(label = "pulse")
     val glowA = pulse.animateFloat(0.35f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "glow")
@@ -201,7 +209,6 @@ private fun BatteryHero(m: BikeModel) {
                 }
                 Lbl(b.line, Modifier.weight(1f), color = if (b.live) c.accent else c.ink2)
                 if (live?.charging == true) Icon(Icons.Filled.Bolt, "Charging", tint = ChargeGreen, modifier = Modifier.size(18.dp))
-                else if (live?.plugged == true) Icon(Icons.Filled.Power, "Plugged in, not charging", tint = c.accent, modifier = Modifier.size(18.dp))
             }
             Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(top = 10.dp)) {
                 Text(
@@ -220,8 +227,8 @@ private fun BatteryHero(m: BikeModel) {
             Cells(pct, level, charging, draining, live?.chargeLimit, Modifier.padding(top = 10.dp, bottom = 8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val (note, noteCol) = when {
-                    charging -> ((live?.chargeW ?: 0).let { w -> if (w > 0) "Charging · $w W" else "Charging" }) to ChargeGreen
-                    ready -> "Plugged in · holding at max charge" to c.accent
+                    charging -> chargingText(live?.chargeLeftS ?: 0) to ChargeGreen
+                    atLimit -> "At or above max charge ($limit%)" to c.accent
                     pct == null -> "" to c.mute
                     pct <= 20 -> "Battery very low" to c.crit
                     pct <= 35 -> "Battery low" to c.warn

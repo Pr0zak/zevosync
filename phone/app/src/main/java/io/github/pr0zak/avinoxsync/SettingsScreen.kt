@@ -234,7 +234,7 @@ fun SettingsScreen(onBack: (() -> Unit)? = null) {
                 ) { bikeAuto = it; prefs.bikeDownloads = it }
                 ToggleRow(
                     "Notify when charged",
-                    "When the bike reaches its charge limit or stops charging",
+                    "When the battery reaches the max charge",
                     notifyCharged,
                 ) { on ->
                     notifyCharged = on

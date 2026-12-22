@@ -12,19 +12,16 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 
 /**
- * Pure detector for when a bike charge session finishes.
+ * Pure detector for when the bike reaches its charge limit (100% when no limit is known).
  *
- * Fires once per charge session when either:
- * - the bike was charging and is now not charging while still plugged in, or
- * - the battery reaches the charge limit (or 100% when no limit is set).
- *
- * Resets when the bike is unplugged or starts charging again below the target.
+ * Fires once per charge, either while the bike is still charging at the limit or on the
+ * first reading after it stopped there. Charging that stops below the limit is not
+ * reported: the bike does not say whether the charger was unplugged.
  */
 object ChargeDetector {
     data class Reading(
         val batteryPct: Int,
         val charging: Boolean,
-        val plugged: Boolean,
         val chargeLimit: Int? = null,
     )
 
@@ -42,55 +39,21 @@ object ChargeDetector {
     fun evaluate(prev: State, reading: Reading): Outcome {
         val target = reading.chargeLimit?.takeIf { it in 1..100 } ?: 100
         val atTarget = reading.batteryPct >= target
-
-        // Unplugged (and not actively charging): session is over, reset for the next one.
-        if (!reading.plugged && !reading.charging) {
-            return Outcome(
-                state = State(wasCharging = false, lastBatteryPct = reading.batteryPct, notified = false),
-                notify = false,
-            )
-        }
-
-        // Already notified for this charge session: stay quiet unless charging starts again
-        // below the target (e.g. battery dropped or the user raised the charge limit).
-        if (prev.notified) {
-            val restarted = reading.charging && !atTarget &&
-                (!prev.wasCharging || reading.batteryPct <= target - 5)
-            return if (restarted) {
-                Outcome(
-                    state = State(wasCharging = true, lastBatteryPct = reading.batteryPct, notified = false),
-                    notify = false,
-                )
-            } else {
-                Outcome(
-                    state = State(wasCharging = reading.charging, lastBatteryPct = reading.batteryPct, notified = true),
-                    notify = false,
-                )
-            }
-        }
-
-        // 1. Was charging and stopped while still plugged in.
-        val stoppedCharging = prev.wasCharging && !reading.charging && reading.plugged
-        // 2. Reached the charge limit (or 100% when no limit is known): either while
-        //    charging, or plugged in after previously being below the target.
-        val reachedTarget = atTarget && (
-            reading.charging ||
-                (reading.plugged && prev.lastBatteryPct != null && prev.lastBatteryPct < target)
-            )
-
-        val finished = stoppedCharging || reachedTarget
+        // Charging below the limit is a new charge (or one continued to a raised limit).
+        val alreadyNotified = prev.notified && !(reading.charging && !atTarget)
+        val finished = !alreadyNotified && atTarget && (reading.charging || prev.wasCharging)
         return Outcome(
             state = State(
                 wasCharging = reading.charging,
                 lastBatteryPct = reading.batteryPct,
-                notified = finished,
+                notified = alreadyNotified || finished,
             ),
             notify = finished,
         )
     }
 }
 
-/** Posts "Bike charged" (or "Charging stopped" below the limit) once per charge session when enabled in settings. */
+/** Posts "Bike charged" once per charge session when enabled in settings. */
 object ChargeNotice {
     private const val CHANNEL = "charging"
     private const val ID = 6
@@ -99,7 +62,6 @@ object ChargeNotice {
         val reading = ChargeDetector.Reading(
             batteryPct = live.batteryPct,
             charging = live.charging,
-            plugged = live.plugged,
             chargeLimit = live.chargeLimit,
         )
         val shouldNotify = synchronized(this) {
@@ -109,15 +71,12 @@ object ChargeNotice {
             outcome.notify && prefs.notifyCharged
         }
         if (shouldNotify) {
-            // Below the limit the bike stopped on its own (or lost power): do not call that charged.
-            val target = live.chargeLimit?.takeIf { it in 1..100 } ?: 100
-            val full = live.batteryPct >= target
-            runCatching { show(context, live.batteryPct, full) }
+            runCatching { show(context, live.batteryPct) }
                 .onFailure { AppLog.w("ZevoSync", "charge notification failed", it) }
         }
     }
 
-    private fun show(context: Context, batteryPct: Int, full: Boolean) {
+    private fun show(context: Context, batteryPct: Int) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
@@ -131,7 +90,7 @@ object ChargeNotice {
         )
         val n = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_logo_a)
-            .setContentTitle(if (full) "Bike charged" else "Charging stopped")
+            .setContentTitle("Bike charged")
             .setContentText("Battery $batteryPct%")
             .setContentIntent(open)
             .setAutoCancel(true)
