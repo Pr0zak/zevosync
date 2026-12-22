@@ -1,0 +1,5 @@
+• More forks and shocks from FOX, Marzocchi and RockShox.
+• Fork travel, volume spacers and Bottomless Tokens can be set.
+• New symptoms for bottoming out and unused travel.
+• Each dial's page shows where the dial sits, and each part has a details page with links to the manuals.
+• Fixed: a newly fitted fork or shock starts from its own values, not the old part's.
