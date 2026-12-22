@@ -1,0 +1,4 @@
+• While the bike charges, the battery card shows the time left to the max charge. Earlier versions showed that number as watts.
+• The app no longer says "Plugged in", which could appear during a ride.
+• The battery card says when the battery is at or above the max charge.
+• "Notify when charged" alerts only when the battery reaches the max charge. The "Charging stopped" alert is removed.
