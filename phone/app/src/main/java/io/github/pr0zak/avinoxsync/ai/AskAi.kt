@@ -39,14 +39,17 @@ object AskAi {
 
     private class Spec(val label: String, val side: String, val key: String, val lo: Int, val hi: Int, val unit: String, val step: Int)
 
+    /** The spacers in a saved setup's fork or shock, or -1. */
+    private fun spacers(setup: JSONObject?, fork: Boolean): Int = setup?.optJSONObject(if (fork) "fork" else "shock")?.optInt("spacers", -1) ?: -1
+
     /** Air and every click adjuster of the bike's fork and shock, with their ranges. */
-    private fun settings(kit: Kit): LinkedHashMap<String, Spec> {
+    private fun settings(kit: Kit, setup: JSONObject?): LinkedHashMap<String, Spec> {
         val out = LinkedHashMap<String, Spec>()
         for (fork in listOf(true, false)) {
             val part = kit.part(fork)
             val side = if (fork) "fork" else "shock"
             val name = if (fork) "Fork" else "Shock"
-            out["${side}_psi"] = Spec("$name air", side, "psi", part.sag.psiLo, part.sag.psiHi, "psi", part.sag.psiStep)
+            out["${side}_psi"] = Spec("$name air", side, "psi", part.sag.psiLo, part.maxPsi(spacers(setup, fork)), "psi", part.sag.psiStep)
             kit.adjs.filter { it.fork == fork }.forEach { a ->
                 out[a.key] = Spec(a.label, side, a.a.id, 0, a.max ?: 99, "clicks", 1)
             }
@@ -55,13 +58,13 @@ object AskAi {
     }
 
     /** The system prompt for this bike's parts. */
-    internal fun systemPrompt(kit: Kit): String {
-        val specs = settings(kit)
+    internal fun systemPrompt(kit: Kit, setup: JSONObject? = null): String {
+        val specs = settings(kit, setup)
         fun part(fork: Boolean): String {
             val p = kit.part(fork)
             val side = if (fork) "fork" else "shock"
             val head = if (fork) "Fork: ${p.name}${p.travelMm?.let { ", $it mm travel" } ?: ""}, air spring. Target sag about ${p.sag.targetPct}%."
-                else "Shock: ${p.name}${kit.bike.shockSize?.let { ", $it mm" } ?: ""} (${p.sag.strokeMm} mm stroke). Target sag about ${p.sag.targetPct}%."
+                else "Shock: ${p.name}${kit.bike.shockSize?.let { ", $it mm" } ?: ""} (${mmText(p.sag.strokeMm)} mm stroke). Target sag about ${p.sag.targetPct}%."
             val psi = specs.getValue("${side}_psi")
             val lines = mutableListOf(head, "- ${side}_psi: air pressure, ${psi.lo}-${psi.hi} psi, set in ${psi.step} psi steps.")
             kit.adjs.filter { it.fork == fork }.forEach { a ->
@@ -69,6 +72,8 @@ object AskAi {
                 lines += "- ${a.key}: $range. ${a.a.what}"
             }
             p.lever?.let { l -> lines += "- The ${side}'s ${l.label.lowercase()} (${l.positions.joinToString("/")}) is set while riding; never change it." }
+            val row = p.spacerRow
+            p.spacers?.let { sp -> if (row != null) lines += "- ${sp.name}: ${if (sp.position) "one token in a numbered position, " else ""}0 to ${sp.text(row.max)}; more means more support near the end of the travel. They are inside the ${side}, so suggest a change to them in notes only, inside this range." }
             return lines.joinToString("\n")
         }
         val wheels = if ("mullet" in kit.bike.wheels) "29\" wheels stock (a 27.5\" rear \"mullet\" is possible)" else "29\" wheels"
@@ -107,7 +112,7 @@ How to tune:
                     "additionalProperties" to false,
                     "required" to listOf("setting", "to", "why"),
                     "properties" to mapOf(
-                        "setting" to mapOf("type" to "string", "enum" to settings(kit).keys.toList()),
+                        "setting" to mapOf("type" to "string", "enum" to settings(kit, null).keys.toList()),
                         "to" to mapOf("type" to "integer", "description" to "The new absolute value (psi or clicks out)."),
                         "why" to mapOf("type" to "string", "description" to "One or two sentences: what the rider will feel."),
                     ),
@@ -179,7 +184,7 @@ How to tune:
         val body = JSONObject()
             .put("model", MODEL)
             .put("max_tokens", 16000)
-            .put("system", systemPrompt(kit))
+            .put("system", systemPrompt(kit, setup))
             .put("messages", JSONArray().put(JSONObject()
                 .put("role", "user")
                 .put("content", "Current setup:\n${describe(setup, kit)}\n\nThe feel I want:\n$wish")))
@@ -246,13 +251,14 @@ How to tune:
 
     /** Clamp each change to its adjuster's range (air in the part's pump steps); drop no-ops and repeats. */
     internal fun clean(changes: List<JSONObject>, setup: JSONObject, kit: Kit): List<Change> {
-        val specs = settings(kit)
+        val specs = settings(kit, setup)
         val out = LinkedHashMap<String, Change>()
         for (c in changes) {
             val name = c.optString("setting")
             val spec = specs[name] ?: continue
             if (!c.has("to")) continue
             val cur = setup.optJSONObject(spec.side)?.let { if (it.has(spec.key) && !it.isNull(spec.key)) it.optInt(spec.key) else null }
+                ?.takeIf { it >= 0 }   // -1: a dial that is not set
             val raw = c.optDouble("to")
             if (raw.isNaN()) continue
             var to = raw.toInt().coerceIn(spec.lo, spec.hi)
@@ -271,7 +277,7 @@ How to tune:
         // numbers and short words belong here.
         fun v(o: JSONObject, k: String): String = if (o.has(k) && !o.isNull(k)) o.get(k).toString().take(24) else "None"
         val wheel = if (setup.optString("wheel") == "mullet") "27.5 in mullet" else "29 in"
-        fun dials(fork: Boolean, o: JSONObject) = kit.adjs.filter { it.fork == fork }.joinToString(", ") { a -> "${a.a.short} ${v(o, a.a.id)}${a.max?.let { "/$it" } ?: ""}" }
+        fun dials(fork: Boolean, o: JSONObject) = kit.adjs.filter { it.fork == fork }.joinToString(", ") { a -> if (o.optInt(a.a.id, 0) < 0) "${a.a.short} not set" else "${a.a.short} ${v(o, a.a.id)}${a.max?.let { "/$it" } ?: ""}" }
         val lines = mutableListOf(
             "Rider weight with gear: ${v(setup, "weight_lbs")} lb. Riding style: ${v(setup, "style")}. Rear wheel: $wheel.",
             "Fork now: ${v(f, "psi")} psi, ${dials(true, f)}" +
@@ -279,6 +285,14 @@ How to tune:
             "Shock now: ${v(s, "psi")} psi, ${dials(false, s)}" +
                 (kit.shock.lever?.let { l -> ", ${l.label.lowercase()} ${if (s.has("lever") && !s.isNull("lever")) v(s, "lever") else l.positions.first()}" } ?: "") + ".",
         )
+        for (fork in listOf(true, false)) {
+            val part = kit.part(fork)
+            val sp = part.spacers ?: continue
+            if (part.spacerRow == null) continue
+            val n = spacers(setup, fork)
+            val stock = part.spacerRow?.stock ?: -1
+            lines += "${if (fork) "Fork" else "Shock"} ${sp.inText}: ${if (n < 0) "not known" else sp.text(n)}${if (stock >= 0) " (from the factory: ${sp.text(stock)})" else ""}."
+        }
         val sag = setup.optJSONObject("sag") ?: JSONObject()
         for ((side, stroke, label) in listOf(Triple("fork", kit.fork.sag.strokeMm, "Fork"), Triple("shock", kit.shock.sag.strokeMm, "Shock"))) {
             val r = sag.optJSONObject(side) ?: JSONObject()
@@ -289,7 +303,7 @@ How to tune:
             val nowPsi = (if (side == "fork") f else s).let { v(it, "psi").takeIf { p -> p != "None" } }
             val stale = atPsi != "None" && nowPsi != null && atPsi != nowPsi
             val mmText = if (mm == Math.floor(mm)) mm.toLong().toString() else mm.toString()
-            lines += "$label sag: $mmText mm of $stroke mm = ${"%.1f".format(java.util.Locale.ROOT, pct)}%, measured at $atPsi psi" +
+            lines += "$label sag: $mmText mm of ${mmText(stroke)} mm = ${"%.1f".format(java.util.Locale.ROOT, pct)}%, measured at $atPsi psi" +
                 (r.optString("at").take(32).takeIf { it.isNotBlank() && it != "null" }?.let { " on $it" } ?: "") +
                 (if (stale) " (stale: air is now $nowPsi psi)." else ".")
         }
@@ -310,3 +324,6 @@ How to tune:
         sp.edit().putString("ai_used_day", today).putInt("ai_used", n + 1).commit()
     }
 }
+
+/** "160" or "52.5". */
+internal fun mmText(mm: Double): String = if (mm == Math.floor(mm)) mm.toLong().toString() else mm.toString()

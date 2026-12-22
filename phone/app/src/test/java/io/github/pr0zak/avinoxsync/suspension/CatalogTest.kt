@@ -3,6 +3,7 @@ package io.github.pr0zak.avinoxsync.suspension
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
@@ -23,8 +24,8 @@ class CatalogTest {
         assertEquals("lsc", fork.adjuster("hsc")!!.partner)
         assertEquals(5, fork.adjuster("hsc")!!.start); assertEquals(10, fork.adjuster("lsc")!!.start)
         assertEquals(5, shock.adjuster("lsc")!!.start)
-        assertEquals(Sag(17.5, 160, 1, 50, 130, 1.0, fork.sag.what, fork.sag.how), fork.sag)
-        assertEquals(Sag(28.5, 55, 5, 100, 320, 0.5, shock.sag.what, shock.sag.how), shock.sag)
+        assertEquals(Sag(17.5, 160.0, 1, 50, 130, 1.0, fork.sag.what, fork.sag.how), fork.sag)
+        assertEquals(Sag(28.5, 55.0, 5, 100, 320, 0.5, shock.sag.what, shock.sag.how), shock.sag)
         assertEquals(listOf("OPEN", "FIRM"), shock.lever!!.positions)
 
         // The old WEIGHT_TABLE, split into the fork's and the shock's charts.
@@ -56,5 +57,28 @@ class CatalogTest {
     fun a_bike_with_an_unknown_part_is_refused() {
         val bad = text.replace("\"fork\": \"fox36-factory-gripx2\"", "\"fork\": \"nope\"")
         assertThrows(IllegalArgumentException::class.java) { Catalog.parse(bad) }
+    }
+
+    @Test
+    fun the_picker_lists_the_bikes_own_part_first_and_only_parts_in_its_sizes() {
+        for (b in cat.bikes) {
+            val forks = cat.forksFor(b); val shocks = cat.shocksFor(b)
+            assertEquals(b.fork, forks.first().id); assertEquals(b.shock, shocks.first().id)
+            assertEquals(forks.size, forks.map { it.id }.toSet().size)
+            for (f in forks.drop(1)) { assertTrue(f.id, f.startTravel!! in Catalog.FORK_TRAVEL); assertTrue(f.id, f.drawing == Drawing.Fork) }
+            assertEquals(55.0, b.strokeMm!!, 0.0)
+            assertEquals(20, shocks.size)
+            for (id in b.fitNotes.keys) assertNotNull(id, cat.shock(id))
+        }
+        val ids = cat.forksFor(cat.defaultBike).map { it.id }
+        assertTrue("rs-zeb-rc2-2027" in ids && "rs-lyrik-rc2-2026" in ids && "mz-z1-rail" in ids)
+        assertTrue(ids.none { it.startsWith("fox40") || it.startsWith("rs-pike") || it.startsWith("fox34sl") })
+    }
+
+    /** The screens draw a pair as one dial only when one is inside the other. */
+    @Test
+    fun a_dial_and_its_partner_name_each_other() {
+        for (p in cat.forks + cat.shocks) for (a in p.adjusters) a.partner?.let { assertEquals(p.id, a.id, p.adjuster(it)!!.partner) }
+        for (p in cat.forks + cat.shocks) assertTrue(p.name, p.name.substringBefore(' ') in setOf("FOX", "Marzocchi", "RockShox"))
     }
 }

@@ -1,5 +1,25 @@
 package io.github.pr0zak.avinoxsync
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.key
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import io.github.pr0zak.avinoxsync.ai.mmText
+import io.github.pr0zak.avinoxsync.suspension.clicksText
+import io.github.pr0zak.avinoxsync.suspension.refitted
+import io.github.pr0zak.avinoxsync.suspension.resized
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.foundation.selection.selectable
@@ -81,6 +101,7 @@ import io.github.pr0zak.avinoxsync.suspension.Adj
 import io.github.pr0zak.avinoxsync.suspension.Catalog
 import io.github.pr0zak.avinoxsync.suspension.Change
 import io.github.pr0zak.avinoxsync.suspension.Kit
+import io.github.pr0zak.avinoxsync.suspension.Part
 import io.github.pr0zak.avinoxsync.suspension.SYMPTOMS
 import io.github.pr0zak.avinoxsync.suspension.Sag
 import io.github.pr0zak.avinoxsync.suspension.Setup
@@ -110,8 +131,13 @@ private const val NO_PROFILE = "custom"
 
 private data class Profile(val name: String, val setup: Setup)
 
-private fun hueOf(name: String): DialHue = when (name) { "blue" -> DialHue.Blue; "red" -> DialHue.Red; else -> DialHue.Black }
-private val Adj.hue: DialHue get() = hueOf(a.hue)
+internal fun hueOf(name: String, rebound: Boolean = false): DialHue = when (name) {
+    "blue" -> DialHue.Blue; "red" -> DialHue.Red; "black-red" -> DialHue.BlackRed; "silver" -> DialHue.Silver; "gray" -> DialHue.Gray
+    "black-blue" -> DialHue.BlackBlue; "gold" -> DialHue.Gold
+    else -> if (rebound) DialHue.BlackRebound else DialHue.Black
+}
+internal val Adj.hue: DialHue get() = hueOf(a.hue, rebound)
+
 
 /** The profiles a new phone starts with. The PL Carbon Pro's parts have three written for them. */
 private fun defaultProfiles(kit: Kit): List<Profile> {
@@ -150,12 +176,12 @@ private data class SagState(val pct: Double, val ok: Boolean, val stale: Boolean
  * the stroke, so that overshoots: go half way, round to the pump step, and
  * measure again. Same rule as the web page.
  */
-private fun sagState(spec: Sag, r: SagReading?, psiNow: Int): SagState? {
+private fun sagState(spec: Sag, r: SagReading?, psiNow: Int, maxPsi: Int): SagState? {
     if (r == null || r.mm <= 0) return null
     val pct = 100 * r.mm / spec.strokeMm
     val full = r.psi * pct / spec.targetPct
     val half = r.psi + (full - r.psi) / 2
-    val psi = (Math.round(half / spec.psiStep) * spec.psiStep).toInt().coerceIn(spec.psiLo, spec.psiHi)
+    val psi = (Math.round(half / spec.psiStep) * spec.psiStep).toInt().coerceIn(spec.psiLo, maxPsi)
     return SagState(pct, kotlin.math.abs(pct - spec.targetPct) <= 1.5, r.psi != psiNow, psi, r.psi)
 }
 
@@ -174,7 +200,7 @@ private fun parseSag(o: JSONObject?): Map<String, SagReading> {
 
 // ---------- Ask AI ----------
 
-private data class AiChange(val setting: String, val label: String, val from: Int, val to: Int, val unit: String, val why: String)
+private data class AiChange(val setting: String, val label: String, val from: Int?, val to: Int, val unit: String, val why: String)
 private data class AiAnswer(val summary: String, val changes: List<AiChange>, val notes: List<String>)
 
 private val AI_FEELS = listOf(
@@ -182,8 +208,9 @@ private val AI_FEELS = listOf(
     "Less brake dive on steeps", "Calmer at high speed in rough terrain",
 )
 
-/** "2 clicks clockwise (firmer)" or "add 5 psi". */
-private fun turnWords(kit: Kit, k: String, from: Int, to: Int): String {
+/** "2 clicks clockwise (firmer)", "add 5 psi", or "to 3 clicks out" when there is no value to count from. */
+private fun turnWords(kit: Kit, k: String, from: Int?, to: Int): String {
+    if (from == null) return if (k.endsWith("psi")) "to $to psi" else "to $to ${if (to == 1) "click" else "clicks"} out"
     val d = to - from
     if (k.endsWith("psi")) return if (d > 0) "add $d psi" else "let out ${-d} psi"
     val a = kit.adj(k) ?: return ""
@@ -220,7 +247,7 @@ private suspend fun saveAiKey(context: android.content.Context, key: String?): P
 /** Ask Claude from this phone; returns the answer or an error message. */
 private suspend fun askAi(context: android.content.Context, feel: String, setup: JSONObject): Pair<AiAnswer?, String?> = try {
     val a = io.github.pr0zak.avinoxsync.ai.AskAi.ask(context, feel, setup)
-    AiAnswer(a.summary, a.changes.map { AiChange(it.setting, it.label, it.from ?: 0, it.to, it.unit, it.why) }, a.notes) to null
+    AiAnswer(a.summary, a.changes.map { AiChange(it.setting, it.label, it.from, it.to, it.unit, it.why) }, a.notes) to null
 } catch (e: io.github.pr0zak.avinoxsync.ai.AskAi.Failure) {
     null to e.message
 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -293,6 +320,8 @@ suspend fun fetchSuspensionSummary(prefs: Prefs): SuspensionSummary? = withConte
 private sealed interface SheetKind {
     data class Dial(val adj: Adj) : SheetKind
     data class Air(val fork: Boolean) : SheetKind
+    data class Spacers(val fork: Boolean) : SheetKind
+    data class PartInfo(val fork: Boolean) : SheetKind
     data object Rider : SheetKind
     data object Profiles : SheetKind
     data object Diagnose : SheetKind
@@ -377,25 +406,24 @@ fun SuspensionScreen(onBack: () -> Unit) {
      * other one comes back as it was, or starts from its defaults.
      */
     fun pickKit(k: Kit) {
-        if (k.key == kit.key) return
+        if (k.key == kit.key) {
+            // The same parts at another fork travel.
+            if (k.fork.sag.strokeMm != kit.fork.sag.strokeMm) {
+                setup = resized(kit, k, setup)
+                // The sag reading stays in mm; its percentage follows the travel.
+                kit = k
+            }
+            return
+        }
         val keep = JSONObject(otherBikes.toString()).put(kit.key, bikeJson())
         val saved = keep.optJSONObject(k.key)
         keep.remove(k.key)
         if (saved != null) {
             applyJson(saved.put("other_bikes", keep))
         } else {
+            setup = refitted(kit, k, setup)
             kit = k
             profiles = defaultProfiles(k)
-            val sameBike = k.bike.id == kit.bike.id
-            var fresh = baseline(k, setup.weightLbs, setup.style, if (sameBike) setup.wheel else k.bike.wheels.first(), defaultSetup(k))
-            // A fork or shock swapped on the same bike: the other part keeps its settings.
-            if (sameBike) for (fork in listOf(true, false)) {
-                if (k.part(fork).id != kit.part(fork).id) continue
-                val side = if (fork) "fork_" else "shock_"
-                fresh = fresh.copy(clicks = fresh.clicks + setup.clicks.filterKeys { it.startsWith(side) })
-                    .let { if (fork) it.copy(forkPsi = setup.forkPsi, forkLever = setup.forkLever) else it.copy(shockPsi = setup.shockPsi, lever = setup.lever) }
-            }
-            setup = fresh
             activeName = NO_PROFILE
             sag = emptyMap()
             otherBikes = keep
@@ -403,7 +431,7 @@ fun SuspensionScreen(onBack: () -> Unit) {
     }
 
     // Autosave on the phone shortly after the last change.
-    LaunchedEffect(setup, profiles, activeName, sag) {
+    LaunchedEffect(setup, profiles, activeName, sag, kit) {
         if (!loaded) return@LaunchedEffect
         delay(700)
         val body = payload()
@@ -420,7 +448,7 @@ fun SuspensionScreen(onBack: () -> Unit) {
     }
 
     fun loadProfile(p: Profile) {
-        setup = p.setup.copy(lever = setup.lever, forkLever = setup.forkLever)
+        setup = p.setup.copy(lever = setup.lever, forkLever = setup.forkLever).withinLimits(kit) // it can be from another fork travel
         activeName = p.name
         sheet = null
     }
@@ -448,6 +476,7 @@ fun SuspensionScreen(onBack: () -> Unit) {
             for (fork in listOf(true, false)) {
                 PartPanel(kit, fork, setup, active,
                     onDial = { sheet = SheetKind.Dial(it) }, onAir = { sheet = SheetKind.Air(fork) },
+                    onSpacers = { sheet = SheetKind.Spacers(fork) }, onInfo = { sheet = SheetKind.PartInfo(fork) },
                     onLever = { setup = setup.withLever(fork, it) })
             }
 
@@ -463,7 +492,7 @@ fun SuspensionScreen(onBack: () -> Unit) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(true, false).forEach { fork ->
                         val spec = kit.part(fork).sag
-                        val st = sagState(spec, sag[if (fork) "fork" else "shock"], setup.psi(fork))
+                        val st = sagState(spec, sag[if (fork) "fork" else "shock"], setup.psi(fork), kit.part(fork).maxPsi(setup.spacers(fork)))
                         DialTile(Modifier.weight(1f), if (fork) "Fork" else "Shock", badge = null, onClick = { sheet = SheetKind.Sag(fork) }) {
                             if (st == null) {
                                 Text("—", style = AvxType.num(26), color = c.mute)
@@ -548,13 +577,16 @@ fun SuspensionScreen(onBack: () -> Unit) {
             sheetState = state,
             containerColor = Avx.c.panel,
         ) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 18.dp).navigationBarsPadding()) {
+            val scrolls = current is SheetKind.Dial || current is SheetKind.Spacers || current is SheetKind.PartInfo
+            Column(Modifier.fillMaxWidth().then(if (scrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier).padding(horizontal = 18.dp).padding(bottom = 18.dp).navigationBarsPadding()) {
                 when (current) {
                     is SheetKind.Dial -> DialSheet(kit, current.adj, setup, active, onSwitch = { sheet = SheetKind.Dial(it) },
-                        onChange = { a, v -> setup = setup.with(a, v) }, onDone = { sheet = null })
+                        onChange = { a, v -> setup = setup.with(a, v) }, onUnset = { setup = setup.unset(it) }, onDone = { sheet = null })
                     is SheetKind.Air -> AirSheet(kit, current.fork, setup, active, onChange = { setup = it }, onDone = { sheet = null })
+                    is SheetKind.Spacers -> SpacerSheet(kit, current.fork, setup, active, onChange = { setup = it }, onDone = { sheet = null })
+                    is SheetKind.PartInfo -> PartSheet(kit, current.fork, setup, onDone = { sheet = null })
                     SheetKind.Rider -> RiderSheet(kit, setup, onChange = { setup = it }, onDone = { sheet = null })
-                    SheetKind.Bike -> BikeSheet(catalog, kit) { pickKit(it); sheet = null }
+                    SheetKind.Bike -> BikeSheet(catalog, kit, onPick = { pickKit(it) }, onDone = { sheet = null })
                     SheetKind.Profiles -> ProfileSheet(
                         kit, profiles, activeName, changes,
                         onLoad = { p -> if (changes.isNotEmpty() && p.name != activeName) confirmLoad = p else loadProfile(p) },
@@ -612,12 +644,12 @@ fun SuspensionScreen(onBack: () -> Unit) {
                         },
                         onClear = { aiAnswer = null; aiError = null },
                     )
-                    SheetKind.Diagnose -> DiagnoseSheet(kit, setup) { s ->
+                    SheetKind.Diagnose -> DiagnoseSheet(kit, setup) { what, change ->
                         val before = setup
-                        setup = s.apply(kit, setup)
+                        setup = change(setup)
                         sheet = null
                         scope.launch {
-                            val r = snackbar.showSnackbar("Applied: ${s.action(kit)}", actionLabel = "Undo", duration = SnackbarDuration.Long)
+                            val r = snackbar.showSnackbar("Applied: $what", actionLabel = "Undo", duration = SnackbarDuration.Long)
                             if (r == SnackbarResult.ActionPerformed) setup = before
                         }
                     }
@@ -707,7 +739,7 @@ private fun MatchBanner(profile: String?, changes: List<Change>, onClick: () -> 
             when {
                 profile == null -> "No profile picked: the dials are saved as they are"
                 changes.isEmpty() -> "Every dial matches \"$profile\""
-                else -> changes.joinToString(" · ") { "${it.label} ${it.from}→${it.to}" }
+                else -> changes.joinToString(" · ") { "${it.label} ${it.was}→${it.now}" }
             },
             fontSize = 12.sp, color = c.ink2, maxLines = 2, overflow = TextOverflow.Ellipsis,
         )
@@ -725,19 +757,25 @@ private fun layoutOf(kit: Kit, fork: Boolean): List<io.github.pr0zak.avinoxsync.
         if (a.id in seen) continue
         seen += a.id
         val p = a.partner
-        if (p != null) {
+        // Two dials that are not one inside the other are drawn side by side.
+        if (p != null && (a.outer || part.adjuster(p)!!.outer)) {
             seen += p
             val group = if (a.outWord == "faster") "Rebound" else "Compression"
             tiles += io.github.pr0zak.avinoxsync.suspension.Tile("pair", listOf(a.id), group)
         } else singles += a.id
     }
-    singles.chunked(2).forEach { tiles += io.github.pr0zak.avinoxsync.suspension.Tile("dials", it, "Dials") }
+    // Compression and rebound in tiles of their own when there are more than two; else side by side.
+    val groups = if (singles.size > 2) singles.groupBy { part.adjuster(it)!!.outWord == "faster" }.values.flatMap { it.chunked(2) } else singles.chunked(2)
+    groups.forEach { ids ->
+        val kinds = ids.map { if (part.adjuster(it)!!.outWord == "faster") "Rebound" else "Compression" }.toSet()
+        tiles += io.github.pr0zak.avinoxsync.suspension.Tile("dials", ids, kinds.singleOrNull() ?: "Dials")
+    }
     if (tiles.size % 2 == 1 && tiles.any { it.type == "pair" }) tiles += io.github.pr0zak.avinoxsync.suspension.Tile("legend", emptyList(), "")
     return tiles.chunked(2).map { io.github.pr0zak.avinoxsync.suspension.LayoutRow(null, it) }
 }
 
 @Composable
-private fun PartPanel(kit: Kit, fork: Boolean, setup: Setup, active: Profile?, onDial: (Adj) -> Unit, onAir: () -> Unit, onLever: (String) -> Unit) {
+private fun PartPanel(kit: Kit, fork: Boolean, setup: Setup, active: Profile?, onDial: (Adj) -> Unit, onAir: () -> Unit, onSpacers: () -> Unit, onInfo: () -> Unit, onLever: (String) -> Unit) {
     val c = Avx.c
     val part = kit.part(fork)
     val sagMm = part.sag.strokeMm * part.sag.targetPct / 100
@@ -750,7 +788,7 @@ private fun PartPanel(kit: Kit, fork: Boolean, setup: Setup, active: Profile?, o
     val layout = layoutOf(kit, fork)
     val hasLeverTile = layout.any { r -> r.tiles.any { it.type == "lever" } }
     Panel {
-        PartHead(if (fork) "Fork" else "Shock", spec)
+        PartHead(if (fork) "Fork" else "Shock", spec, onInfo)
         layout.forEachIndexed { i, row ->
             if (row.note != null) ViewNote(row.note) else if (i == 0) Spacer(Modifier.height(8.dp)) else Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -758,13 +796,14 @@ private fun PartPanel(kit: Kit, fork: Boolean, setup: Setup, active: Profile?, o
                     when (t.type) {
                         "air" -> DialTile(Modifier.weight(1f), t.label.ifBlank { "Air" }, badge = delta(setup.psi(fork), ap?.psi(fork), "psi"), onClick = onAir) {
                             if (fork) {
-                                AirCap(Modifier.size(104.dp))
+                                AirCap(hueOf(part.airHue), Modifier.size(104.dp))
                                 ValueLine(listOf(Triple("Air", "${setup.psi(true)}", "psi")), changed = listOf("Air").filter { ap != null && setup.psi(true) != ap.psi(true) })
                             } else {
                                 Box(Modifier.height(64.dp), contentAlignment = Alignment.Center) {
                                     Num("${setup.psi(false)}", 36, unit = "psi", color = if (ap != null && setup.psi(false) != ap.psi(false)) c.warn else c.ink)
                                 }
                             }
+                            SpacerButton(part, setup, ap, onSpacers)
                             if (!hasLeverTile) part.lever?.let { l ->
                                 Lbl(l.label, Modifier.padding(bottom = 4.dp))
                                 LeverSwitch(l.positions, setup.lever(fork) ?: l.positions.first(), onLever)
@@ -773,11 +812,11 @@ private fun PartPanel(kit: Kit, fork: Boolean, setup: Setup, active: Profile?, o
                         "pair" -> {
                             val one = kit.adj(fork, t.of.first())!!
                             val two = kit.partner(one)!!
-                            val outer = if (one.a.part == "outer ring") one else two
+                            val outer = if (one.a.outer) one else two
                             val inner = if (outer == one) two else one
                             DialTile(Modifier.weight(1f), t.label, badge = pairBadge(setup, ap, outer, inner), onClick = { onDial(inner) }) {
                                 if (outer.max != null && inner.max != null) {
-                                    ConcentricDial(setup.get(outer), outer.max!!, setup.get(inner), inner.max!!, outer.hue, Modifier.size(104.dp), innerHue = inner.hue, numbers = false,
+                                    ConcentricDial(setup.get(outer), outer.max!!, setup.get(inner), inner.max!!, outer.hue, Modifier.size(104.dp), innerHue = inner.hue, numbers = false, outerHex = outer.a.tool != null, innerHex = inner.a.tool != null,
                                         outerProfile = ap?.get(outer), innerProfile = ap?.get(inner))
                                 }
                                 ValueLine(listOf(Triple(outer.a.short, setup.shown(outer), outer.ofMax()), Triple(inner.a.short, setup.shown(inner), inner.ofMax())),
@@ -802,7 +841,7 @@ private fun PartPanel(kit: Kit, fork: Boolean, setup: Setup, active: Profile?, o
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                         ) {
                                             val max = a.max
-                                            if (max != null) AdjusterDial(setup.get(a), max, a.hue, Modifier.size(70.dp), profile = ap?.get(a), numbers = false)
+                                            if (max != null) AdjusterDial(setup.get(a), max, a.hue, Modifier.size(70.dp), profile = ap?.get(a), numbers = false, hex = a.a.tool != null)
                                             ValueLine(listOf(Triple(a.a.short, setup.shown(a), a.ofMax())), changed = changedNames(setup, ap, a))
                                         }
                                     }
@@ -851,7 +890,7 @@ private fun BikeRow(kit: Kit, onClick: () -> Unit) {
 }
 
 @Composable
-private fun BikeSheet(catalog: Catalog, kit: Kit, onPick: (Kit) -> Unit) {
+private fun BikeSheet(catalog: Catalog, kit: Kit, onPick: (Kit) -> Unit, onDone: () -> Unit) {
     val c = Avx.c
     @Composable
     fun option(on: Boolean, title: String, lines: List<Pair<String, Color>>, onClick: () -> Unit) {
@@ -883,29 +922,93 @@ private fun BikeSheet(catalog: Catalog, kit: Kit, onPick: (Kit) -> Unit) {
         }
         for (forkSide in listOf(true, false)) {
             Spacer(Modifier.height(10.dp))
-            Lbl(if (forkSide) "Fork fitted" else "Shock fitted")
+            val now = kit.part(forkSide)
             val stockId = if (forkSide) kit.bike.fork else kit.bike.shock
-            val parts = (if (forkSide) catalog.forks else catalog.shocks).filter { it.id == stockId || it.swap }
-            parts.sortedBy { it.id != stockId }.forEach { p ->
-                val current = (if (forkSide) kit.fork else kit.shock).id
-                val lines = buildList {
-                    if (p.id == stockId) add("As sold on the ${kit.bike.name.removePrefix("Amflow ")}" to c.mute)
-                    kit.bike.fitNotes[p.id]?.let { add(it to c.warn) }
+            PartPicker(
+                if (forkSide) "Fork fitted" else "Shock fitted${kit.bike.shockSize?.let { " (this bike takes $it)" } ?: ""}",
+                if (forkSide) catalog.forksFor(kit.bike) else catalog.shocksFor(kit.bike), now.id, stockId,
+            ) { id ->
+                if (id != now.id) onPick(if (forkSide) catalog.kit(kit.bike.id, id, kit.shock.id) else catalog.kit(kit.bike.id, kit.fork.id, id, kit.fork.sag.strokeMm))
+            }
+            if (now.id == stockId) continue
+            if (forkSide && now.travels.size > 1) {
+                Text("Fork travel (mm)", fontSize = 13.sp, color = c.ink2, modifier = Modifier.padding(top = 4.dp))
+                Segmented(now.travels.sorted().map { mmText(it) to mmText(it) }, mmText(now.sag.strokeMm)) { mm ->
+                    onPick(catalog.kit(kit.bike.id, now.id, kit.shock.id, mm.toDouble()))
                 }
-                option(p.id == current, p.name, lines) {
-                    onPick(if (forkSide) catalog.kit(kit.bike.id, p.id, kit.shock.id) else catalog.kit(kit.bike.id, kit.fork.id, p.id))
+            }
+            val fit = if (forkSide) kit.bike.forkNote?.takeIf { now.sag.strokeMm > 160 } else kit.bike.fitNotes[now.id]
+            listOfNotNull(fit, now.note).forEach { Text(it, fontSize = 12.sp, color = c.ink2) }
+        }
+        Spacer(Modifier.height(8.dp))
+        Button(onClick = onDone, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(14.dp)) { Text("Done", fontWeight = FontWeight.SemiBold) }
+    }
+}
+
+/** A labelled field that opens the list of parts: the bike's own first, then a heading per maker. */
+@Composable
+private fun PartPicker(label: String, parts: List<Part>, picked: String, stockId: String, onPick: (String) -> Unit) {
+    val c = Avx.c
+    var open by remember { mutableStateOf(false) }
+    fun full(p: Part) = if (p.id == stockId) "${p.name} (stock)" else p.name
+    Column {
+        Text(label, fontSize = 13.sp, color = c.ink2)
+        Spacer(Modifier.height(6.dp))
+        Box {
+            val shape = RoundedCornerShape(12.dp)
+            Row(
+                Modifier.fillMaxWidth().clip(shape).background(c.panel2).border(1.dp, c.line, shape)
+                    .clickable(role = Role.DropdownList, onClickLabel = "Pick a part") { open = true }.heightIn(min = 52.dp).padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(parts.firstOrNull { it.id == picked }?.let { full(it) } ?: "", color = c.ink, modifier = Modifier.weight(1f))
+                Icon(Icons.Filled.KeyboardArrowDown, null, tint = c.accent)
+            }
+            // A menu as tall as the screen runs under the navigation bar, and its last rows cannot be reached.
+            val tallest = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.6f).dp
+            DropdownMenu(open, { open = false }, Modifier.heightIn(max = tallest), shape = shape, containerColor = c.panel, border = androidx.compose.foundation.BorderStroke(1.dp, c.line)) {
+                @Composable
+                fun item(p: Part, text: String) = DropdownMenuItem(
+                    { Text(text, color = if (p.id == picked) c.accent else c.ink) }, { open = false; onPick(p.id) },
+                    trailingIcon = { if (p.id == picked) Icon(Icons.Filled.Check, "Picked", tint = c.accent, modifier = Modifier.width(20.dp)) },
+                )
+                parts.firstOrNull { it.id == stockId }?.let { item(it, full(it)) }
+                // The maker is the first word of every name in the catalog.
+                for ((maker, list) in parts.filter { it.id != stockId }.groupBy { it.name.substringBefore(' ') }) {
+                    Text(maker, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.ink2,
+                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 2.dp).semantics { heading() })
+                    list.forEach { item(it, it.name.substringAfter(' ')) }
                 }
             }
         }
     }
 }
 
+/** The volume spacers or tokens in the Air tile, a button of its own; nothing when the maker gives no limit for this size. */
 @Composable
-private fun PartHead(title: String, spec: String) {
-    Row(verticalAlignment = Alignment.Bottom) {
+private fun SpacerButton(part: Part, setup: Setup, profile: Setup?, onClick: () -> Unit) {
+    val c = Avx.c
+    val sp = part.spacers ?: return
+    val max = part.spacerRow?.max ?: return
+    val n = setup.spacers(part.fork)
+    val was = profile?.spacers(part.fork) ?: Setup.UNSET
+    Box(
+        Modifier.padding(vertical = 4.dp).heightIn(min = 40.dp).clip(RoundedCornerShape(10.dp)).background(c.panel).border(1.dp, c.line, RoundedCornerShape(10.dp))
+            .clickable(role = Role.Button, onClickLabel = "Set the ${sp.inText}", onClick = onClick).padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) { ValueLine(listOf(Triple(sp.brief, sp.number(n), if (n < 0) "" else "/${sp.number(max)}")), changed = if (was >= 0 && was != n) listOf(sp.brief) else emptyList()) }
+}
+
+@Composable
+private fun PartHead(title: String, spec: String, onInfo: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClickLabel = "Show details", onClick = onInfo).heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(title, style = AvxType.num(21, FontWeight.Bold), color = Avx.c.ink)
         Spacer(Modifier.width(8.dp))
-        Text(spec, fontSize = 11.sp, color = Avx.c.mute, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 3.dp))
+        Text(spec, fontSize = 11.sp, lineHeight = 14.sp, color = Avx.c.mute, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text("›", fontSize = 24.sp, color = Avx.c.accent, modifier = Modifier.padding(horizontal = 6.dp).clearAndSetSemantics { })
     }
 }
 
@@ -983,14 +1086,14 @@ private fun Segmented(options: List<Pair<String, String>>, selected: String, onS
 }
 
 @Composable
-private fun StepButton(top: String, bottom: String, modifier: Modifier, onClick: () -> Unit) {
+private fun StepButton(top: String, bottom: String, modifier: Modifier, enabled: Boolean = true, onClick: () -> Unit) {
     val c = Avx.c
     Column(
         modifier.clip(RoundedCornerShape(14.dp)).background(c.panel2).border(1.dp, c.line, RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick).padding(vertical = 12.dp),
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(top, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = c.ink)
+        Text(top, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = if (enabled) c.ink else c.mute, textAlign = TextAlign.Center)
         Text(bottom, fontSize = 11.sp, color = c.mute)
     }
 }
@@ -1032,8 +1135,17 @@ private fun SheetButtons(secondary: String, secondaryEnabled: Boolean, onSeconda
     }
 }
 
+/** [text] with room for [other] too, so the sheet keeps its height when switching between a pair of dials. */
 @Composable
-private fun DialSheet(kit: Kit, adj: Adj, setup: Setup, active: Profile?, onSwitch: (Adj) -> Unit, onChange: (Adj, Int) -> Unit, onDone: () -> Unit) {
+private fun SteadyText(text: String, other: String?, align: TextAlign = TextAlign.Start) {
+    Box(Modifier.fillMaxWidth()) {
+        if (other != null && other != text) Text(other, fontSize = 12.5.sp, textAlign = align, modifier = Modifier.fillMaxWidth().alpha(0f).clearAndSetSemantics { })
+        Text(text, fontSize = 12.5.sp, color = Avx.c.ink2, textAlign = align, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+private fun DialSheet(kit: Kit, adj: Adj, setup: Setup, active: Profile?, onSwitch: (Adj) -> Unit, onChange: (Adj, Int) -> Unit, onUnset: (Adj) -> Unit, onDone: () -> Unit) {
     val v = setup.get(adj)
     val pv = active?.setup?.get(adj)
     val partner = kit.partner(adj)
@@ -1043,30 +1155,44 @@ private fun DialSheet(kit: Kit, adj: Adj, setup: Setup, active: Profile?, onSwit
         if (partner != null || adj.a.short.equals(group, ignoreCase = true)) "$part $group" else "$part $group (${adj.a.short})",
         style = AvxType.num(24, FontWeight.Bold), color = Avx.c.ink,
     )
-    Text(adj.a.where, fontSize = 12.5.sp, color = Avx.c.ink2)
-    val outer = partner?.let { if (adj.a.part == "outer ring") adj else it }
-    val inner = partner?.let { if (outer == adj) it else adj }
-    if (outer != null && inner != null) {
+    SteadyText(adj.a.where, partner?.a?.where)
+    // A concentric pair is drawn as one; two separate dials share only the switch.
+    val outer = partner?.let { p -> listOf(adj, p).firstOrNull { it.a.outer } }
+    val inner = outer?.let { if (it == adj) partner else adj }
+    if (partner != null) {
         Spacer(Modifier.height(10.dp))
-        Segmented(listOf(outer.key to "${outer.a.short} · ${outer.a.part}", inner.key to "${inner.a.short} · ${inner.a.part}"), adj.key) { k -> kit.adj(k)?.let(onSwitch) }
+        val pair = if (outer != null && inner != null) listOf(outer, inner) else kit.adjs.filter { it == adj || it == partner }
+        Segmented(pair.map { it.key to "${it.a.short} · ${it.a.tool ?: it.a.part}" }, adj.key) { k -> kit.adj(k)?.let(onSwitch) }
     }
     val max = adj.max
-    if (max != null) {
-        // The bottom of the dial square is empty (the gap in the sweep), so let it overhang the text below.
-        Box(Modifier.fillMaxWidth().height(266.dp).padding(top = 4.dp), contentAlignment = Alignment.TopCenter) {
-            if (outer != null && inner != null && outer.max != null && inner.max != null) {
-                ConcentricDial(
-                    setup.get(outer), outer.max!!, setup.get(inner), inner.max!!, outer.hue, Modifier.wrapContentHeight(Alignment.Top, unbounded = true).size(300.dp),
-                    outerProfile = active?.setup?.get(outer), innerProfile = active?.setup?.get(inner), innerHue = inner.hue,
-                    focus = if (adj == outer) DialFocus.Outer else DialFocus.Inner, arrows = adj.a.outWord to adj.a.inWord,
-                    labelColor = Avx.c.ink2,
-                ) { onChange(adj, it) }
-            } else {
-                AdjusterDial(v, max, adj.hue, Modifier.wrapContentHeight(Alignment.Top, unbounded = true).size(300.dp), profile = pv, every = 2, arrows = adj.a.outWord to adj.a.inWord, labelColor = Avx.c.ink2) { onChange(adj, it) }
+    val onPart = kit.part(adj.fork)
+    Spacer(Modifier.height(10.dp))
+    // Where the dial sits on the part, beside the dial itself.
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val locator = minOf(maxWidth * 0.275f, 110.dp)
+        val dial = minOf(if (onPart.drawing != null) maxWidth - locator - 6.dp else maxWidth, 300.dp)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+            DialLocator(onPart, adj, Modifier.width(locator))
+            // The bottom of the dial square is empty (the gap in the sweep), so let it overhang the text below.
+            val square = Modifier.wrapContentHeight(Alignment.Top, unbounded = true).size(dial)
+            if (max != null) Box(Modifier.width(dial).height(dial * 0.87f), contentAlignment = Alignment.TopCenter) {
+                if (outer != null && inner != null && outer.max != null && inner.max != null) {
+                    ConcentricDial(
+                        setup.get(outer), outer.max!!, setup.get(inner), inner.max!!, outer.hue, square,
+                        outerProfile = active?.setup?.get(outer), innerProfile = active?.setup?.get(inner), innerHue = inner.hue,
+                        outerHex = outer.a.tool != null, innerHex = inner.a.tool != null,
+                        focus = if (adj == outer) DialFocus.Outer else DialFocus.Inner, arrows = adj.a.outWord to adj.a.inWord,
+                        labelColor = Avx.c.ink2,
+                    ) { onChange(adj, it) }
+                } else {
+                    // A dial of its own per adjuster: switching between two is not a turn, so no click or glow.
+                    key(adj.key) { AdjusterDial(v, max, adj.hue, square, profile = pv, every = if (max <= 8) 1 else 2, hex = adj.a.tool != null, arrows = adj.a.outWord to adj.a.inWord, labelColor = Avx.c.ink2) { onChange(adj, it) } }
+                }
             }
         }
-    } else Spacer(Modifier.height(16.dp))
-    Text(adj.a.what, fontSize = 12.5.sp, color = Avx.c.ink2, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+    }
+    Spacer(Modifier.height(10.dp))
+    SteadyText(adj.a.what, partner?.a?.what, TextAlign.Center)
     Spacer(Modifier.height(10.dp))
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         StepButton("↻ 1 click in", adj.a.inWord, Modifier.weight(1f)) { onChange(adj, if (v < 0) 0 else v - 1) }
@@ -1079,15 +1205,16 @@ private fun DialSheet(kit: Kit, adj: Adj, setup: Setup, active: Profile?, onSwit
     Spacer(Modifier.height(16.dp))
     // The way back to the profile is on the Reset button: the value, and the clicks and
     // direction (↻ clockwise, ↺ counter-clockwise) when the dial is off it.
-    val back = if (pv == null || pv == v || v < 0) "" else " · ${kotlin.math.abs(v - pv)} ${if (pv < v) "↻" else "↺"}"
-    SheetButtons(if (pv != null) "Reset to $pv$back" else "Reset", pv != null && pv != v, { pv?.let { onChange(adj, it) } }, "Done", onDone)
+    val back = if (pv == null || pv == v || v < 0 || pv < 0) "" else " · ${kotlin.math.abs(v - pv)} ${if (pv < v) "↻" else "↺"}"
+    SheetButtons(if (pv != null) "Reset to ${clicksText(pv)}$back" else "Reset", pv != null && pv != v, { pv?.let { if (it < 0) onUnset(adj) else onChange(adj, it) } }, "Done", onDone)
 }
 
 @Composable
 private fun AirSheet(kit: Kit, fork: Boolean, setup: Setup, active: Profile?, onChange: (Setup) -> Unit, onDone: () -> Unit) {
     val part = kit.part(fork)
     val v = setup.psi(fork)
-    val pv = active?.setup?.psi(fork)
+    // The most that can be set now: the profile's pressure can be above the maximum with these spacers.
+    val pv = active?.setup?.psi(fork)?.coerceAtMost(part.maxPsi(setup.spacers(fork)))
     val step = part.sag.psiStep
     fun set(x: Int) { onChange(setup.withPsi(kit, fork, x)) }
     SheetTitle(if (fork) "Fork air" else "Shock air")
@@ -1114,6 +1241,124 @@ private fun AirSheet(kit: Kit, fork: Boolean, setup: Setup, active: Profile?, on
     Spacer(Modifier.height(16.dp))
     val back = if (pv == null || pv == v) "" else " · ${if (pv > v) "+" else "−"}${kotlin.math.abs(pv - v)}"
     SheetButtons(if (pv != null) "Reset to $pv$back" else "Reset", pv != null && pv != v, { pv?.let { set(it) } }, "Done", onDone)
+}
+
+/** How many volume spacers or tokens are fitted, with the maker's factory count and limits. */
+@Composable
+private fun SpacerSheet(kit: Kit, fork: Boolean, setup: Setup, active: Profile?, onChange: (Setup) -> Unit, onDone: () -> Unit) {
+    val part = kit.part(fork)
+    val sp = part.spacers ?: return
+    val row = part.spacerRow ?: return
+    val v = setup.spacers(fork)
+    val stock = row.stock ?: Setup.UNSET
+    val pv = active?.setup?.spacers(fork)?.takeIf { it >= 0 }?.coerceAtMost(row.max)
+    fun set(x: Int) { onChange(setup.withSpacers(kit, fork, x.coerceAtLeast(0))) }
+    val size = "${mmText(row.mm)} mm of ${if (fork) "travel" else "stroke"}"
+    SheetTitle("${if (fork) "Fork" else "Shock"} ${sp.inText}")
+    Text(if (sp.position) "A higher position gives more support near the end of the stroke." else "${if (sp.name.endsWith("s")) "They fill part of the air chamber and add" else "It fills part of the air chamber and adds"} support near the end of the ${if (fork) "travel" else "stroke"}.",
+        fontSize = 12.5.sp, color = Avx.c.ink2)
+    Spacer(Modifier.height(18.dp))
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        StepButton("− ${sp.number(1)}", "less support", Modifier.weight(1f), enabled = v != 0) { set(if (v < 0) stock.coerceAtLeast(0) else v - 1) }
+        // Read out again after each step.
+        Column(Modifier.widthIn(min = 120.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }, horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(sp.number(v), style = AvxType.num(56, FontWeight.Bold), color = Avx.c.ink, maxLines = 1, softWrap = false)
+            Lbl(if (v < 0) "not set" else "of ${sp.text(row.max)}")
+        }
+        // From not set, both buttons start at the factory count, or 0.
+        StepButton("+ ${sp.number(1)}", "more support", Modifier.weight(1f), enabled = v < row.max) { set(if (v < 0) stock.coerceAtLeast(0) else v + 1) }
+    }
+    Spacer(Modifier.height(14.dp))
+    Text(
+        "At $size: ${if (stock >= 0) "${sp.text(stock)} from the factory, " else ""}${sp.text(row.max)} at most." +
+            if (stock < 0) " The factory setting depends on the bike." else "",
+        fontSize = 13.sp, color = Avx.c.ink,
+    )
+    sp.psiHi?.takeIf { it.first <= row.max }?.let { (from, psi) ->
+        Text("With ${sp.text(from)} or more, the maximum pressure is $psi psi. The app lowers a higher pressure to $psi psi.", fontSize = 13.sp, color = Avx.c.ink, modifier = Modifier.padding(top = 4.dp))
+    }
+    sp.note?.let { Text(it, fontSize = 12.5.sp, color = Avx.c.ink2, modifier = Modifier.padding(top = 4.dp)) }
+    Text("Let out all the air before opening the ${if (fork) "fork" else "shock"}. A change here also affects sag.", fontSize = 12.5.sp, color = Avx.c.ink2, modifier = Modifier.padding(top = 4.dp))
+    Spacer(Modifier.height(16.dp))
+    SheetButtons(if (pv != null) "Reset to ${sp.number(pv)}" else "Reset", pv != null && pv != v, { pv?.let { set(it) } }, "Done", onDone)
+}
+
+/** The maker's manuals for a part, one per model year; each opens in the browser. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ManualLinks(side: String, part: Part) {
+    if (part.manuals.isEmpty()) return
+    val context = LocalContext.current
+    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+    // "FOX manual  2025 ↗  2026 ↗": the shared words once, then a link per year.
+    part.manuals.groupBy { it.label.substringBeforeLast(' ') }.forEach { (title, list) ->
+        FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("$side: $title", fontSize = 12.sp, color = Avx.c.ink2, modifier = Modifier.align(Alignment.CenterVertically).padding(end = 4.dp))
+            list.forEach { m ->
+                Box(
+                    Modifier.minimumInteractiveComponentSize().clip(RoundedCornerShape(8.dp))
+                        .clickable(role = Role.Button, onClickLabel = "Open in the browser") {
+                            // A phone without a browser has nothing to open it with.
+                            runCatching { uri.openUri(m.url) }.onFailure {
+                                android.widget.Toast.makeText(context, "No app on this phone opens web pages.", android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        }.semantics { contentDescription = "$side: ${m.label}" }.padding(6.dp),
+                ) { Text("${m.label.substringAfterLast(' ')} ↗", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Avx.c.accent) }
+            }
+        }
+    }
+}
+
+/** What the catalog knows about a part: drawing, sizes and limits, its dials, and the maker's manuals. */
+@Composable
+private fun PartSheet(kit: Kit, fork: Boolean, setup: Setup, onDone: () -> Unit) {
+    val part = kit.part(fork)
+    val c = Avx.c
+    val s = part.sag
+    SheetTitle(part.name)
+    Text(if (part.fork) "Fork" else "Shock", fontSize = 12.5.sp, color = c.ink2)
+    Spacer(Modifier.height(14.dp))
+    val facts = buildList {
+        val sizes = part.sizes.sorted()
+        add((if (part.fork) "Travel" else "Stroke") to "${mmText(s.strokeMm)} mm" + if (sizes.size > 1) "\nSizes: ${sizes.joinToString(", ") { mmText(it) }} mm" else "")
+        add("Target sag" to "${s.targetPct}% = ${"%.1f".format(s.strokeMm * s.targetPct / 100)} mm")
+        add("Maximum pressure" to "${part.maxPsi(setup.spacers(part.fork))} psi")
+        part.spacers?.let { sp ->
+            val row = part.spacerRow ?: return@let
+            val stock = row.stock ?: Setup.UNSET
+            add(sp.name to "${sp.text(row.max)} at most" + if (stock >= 0) ", ${sp.text(stock)} from the factory" else "")
+        }
+        part.lever?.let { add(it.label to it.positions.joinToString(" / ")) }
+        add("Air valve" to part.airWhere)
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        DialLocator(part, null, Modifier.width(132.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            facts.forEach { (label, value) ->
+                Column(Modifier.semantics(mergeDescendants = true) { }) {
+                    Text(label, fontSize = 11.5.sp, lineHeight = 15.sp, color = c.ink2)
+                    Text(value, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold, color = c.ink)
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(18.dp))
+    Text("Dials", style = AvxType.num(18, FontWeight.Bold), color = c.ink, modifier = Modifier.semantics { heading() })
+    part.adjusters.forEach { a ->
+        Column(Modifier.padding(top = 8.dp).semantics(mergeDescendants = true) { }) {
+            Text("${a.short} · ${a.tool ?: a.part} · ${a.max?.let { "$it clicks" } ?: "click count not published"}", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = c.ink)
+            Text(a.what, fontSize = 12.5.sp, color = c.ink2)
+            Text(a.where, fontSize = 12.5.sp, color = c.ink2)
+        }
+    }
+    part.note?.let { Text(it, fontSize = 12.5.sp, color = c.ink2, modifier = Modifier.padding(top = 12.dp)) }
+    if (part.manuals.isNotEmpty()) {
+        Spacer(Modifier.height(18.dp))
+        Text("Maker's pages", style = AvxType.num(18, FontWeight.Bold), color = c.ink, modifier = Modifier.semantics { heading() })
+        ManualLinks(if (part.fork) "Fork" else "Shock", part)
+    }
+    Spacer(Modifier.height(16.dp))
+    Button(onClick = onDone, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(14.dp)) { Text("Done", fontWeight = FontWeight.SemiBold) }
 }
 
 @Composable
@@ -1178,7 +1423,7 @@ private fun ProfileSheet(
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Avx.c.warn.copy(alpha = 0.12f)).border(1.dp, Avx.c.warn.copy(alpha = 0.35f), RoundedCornerShape(14.dp)).padding(12.dp)) {
             Text("${changes.size} unsaved ${if (changes.size == 1) "change" else "changes"} from \"$activeName\"", fontWeight = FontWeight.Bold, color = Avx.c.warn)
             changes.forEach { c ->
-                Text("${c.label}: ${c.from} → ${c.to}${if (c.unit == "psi") " psi" else ""}", style = AvxType.mono, color = Avx.c.ink)
+                Text("${c.label}: ${c.was} → ${c.now}${if (c.unit == "psi") " psi" else ""}", style = AvxType.mono, color = Avx.c.ink)
             }
             Spacer(Modifier.height(8.dp))
             Button(shape = AvxButtonShape, onClick = onSave, modifier = Modifier.fillMaxWidth()) { Text("Save to \"$activeName\"") }
@@ -1227,13 +1472,13 @@ private fun ProfileSheet(
 }
 
 @Composable
-private fun DiagnoseSheet(kit: Kit, setup: Setup, onApply: (Symptom) -> Unit) {
+private fun DiagnoseSheet(kit: Kit, setup: Setup, onApply: (String, (Setup) -> Setup) -> Unit) {
     var picked by remember { mutableStateOf<Symptom?>(null) }
     SheetTitle("What does it feel like?")
     Spacer(Modifier.height(10.dp))
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val fitting = SYMPTOMS.filter { it.fits(kit, setup) }
-        if (fitting.isEmpty()) Text("No symptom here applies to this bike's dials.", fontSize = 13.sp, color = Avx.c.ink2)
+        if (fitting.isEmpty()) Text(if (SYMPTOMS.any { it.fits(kit) }) "The symptoms for this bike use dials that are not set yet (shown as —)." else "No symptom here applies to this bike's dials.", fontSize = 13.sp, color = Avx.c.ink2)
         fitting.forEach { s ->
             val on = picked?.id == s.id
             Column(
@@ -1247,12 +1492,19 @@ private fun DiagnoseSheet(kit: Kit, setup: Setup, onApply: (Symptom) -> Unit) {
                 if (on) {
                     Spacer(Modifier.height(4.dp))
                     Text(s.summary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Avx.c.ink)
-                    Text(s.remedy(kit), fontSize = 13.sp, color = Avx.c.ink2)
+                    Text(s.remedy(kit, setup), fontSize = 13.sp, color = Avx.c.ink2)
                     Spacer(Modifier.height(8.dp))
-                    Button(onClick = { onApply(s) }, contentPadding = PaddingValues(horizontal = 14.dp), shape = RoundedCornerShape(12.dp)) { Text("Apply: ${s.action(kit)}") }
+                    val fixes = listOfNotNull(
+                        if (s.dialsFit(kit, setup)) s.action(kit) to { x: Setup -> s.apply(kit, x) } else null,
+                        s.spacerAction(kit, setup)?.let { it to { x: Setup -> s.applySpacers(kit, x) } },
+                    )
+                    fixes.forEach { (what, change) ->
+                        Button(onClick = { onApply(what, change) }, contentPadding = PaddingValues(horizontal = 14.dp), shape = RoundedCornerShape(12.dp)) { Text("Apply: $what") }
+                    }
                 }
             }
         }
+        Spacer(Modifier.height(8.dp))
     }
 }
 
@@ -1318,9 +1570,9 @@ private fun SagSheet(
     val spec = kit.part(fork).sag
     val psiNow = setup.psi(fork)
     val targetMm = spec.strokeMm * spec.targetPct / 100
-    val st = sagState(spec, reading, psiNow)
+    val st = sagState(spec, reading, psiNow, kit.part(fork).maxPsi(setup.spacers(fork)))
     fun record(mm: Double) {
-        val v = (Math.round(mm / spec.mmStep) * spec.mmStep).coerceIn(0.0, spec.strokeMm.toDouble())
+        val v = (Math.round(mm / spec.mmStep) * spec.mmStep).coerceIn(0.0, spec.strokeMm)
         onReading(if (v <= 0) null else SagReading(v, psiNow, java.time.LocalDate.now().toString()))
     }
     SheetTitle("Sag")
@@ -1418,7 +1670,7 @@ private fun AskSheet(
                         Row(verticalAlignment = Alignment.Bottom) {
                             Text(ch.label, fontWeight = FontWeight.Bold, color = if (done) c.mute else c.ink)
                             Spacer(Modifier.width(8.dp))
-                            Text("${ch.from} → ${ch.to}${if (ch.unit == "psi") " psi" else ""}", style = AvxType.num(15), color = if (done) c.mute else c.warn)
+                            Text("${ch.from?.let { clicksText(it) } ?: "—"} → ${ch.to}${if (ch.unit == "psi") " psi" else ""}", style = AvxType.num(15), color = if (done) c.mute else c.warn)
                         }
                         Text(if (done) "applied" else turnWords(kit, ch.setting, ch.from, ch.to), style = AvxType.mono, fontSize = 11.sp, color = c.ink2)
                         Text(ch.why, fontSize = 12.5.sp, color = c.ink2)

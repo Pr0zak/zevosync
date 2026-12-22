@@ -12,11 +12,16 @@
 
 const SuspDial = (() => {
   const SWEEP = 270, A0 = 135;
-  /* Flat hardware colours (the same in both themes) and the scale accent. */
+  /* Flat hardware colours, after the real parts (the same in both themes): fill, scale accent, rim and pointer. */
   const HUES = {
     blue: { fill: "#2f6fe0", accent: "#5b9bff" },
     red: { fill: "#d6352f", accent: "#ff6b62" },
-    black: { fill: "#2a2d33", accent: "#5b9bff" },
+    black: { fill: "#2a2d33", accent: "#5b9bff", edge: "#7d8590" },
+    "black-rebound": { fill: "#2a2d33", accent: "#ff6b62", edge: "#7d8590" },
+    "black-blue": { fill: "#2a2d33", accent: "#5b9bff", edge: "#2f6fe0" },
+    "black-red": { fill: "#2a2d33", accent: "#ff6b62", edge: "#d6352f" },
+    silver: { fill: "#b4bbc3", accent: "#5b9bff", edge: "#2f6fe0", mark: "#1b1e23" },
+    gray: { fill: "#9299a2", accent: "#5b9bff", edge: "#525860", mark: "#1b1e23" },
   };
   const GAP = "#121418";
   let gid = 0;
@@ -33,8 +38,9 @@ const SuspDial = (() => {
   /* A flat knob: one solid fill and a white pointer notch from radius `from` to
      `to`, rotated to the setting so the notch points at that click's tick. */
   function knob(hue, cx, cy, r, deg, from, to, alpha = 1, w = Math.max(2, r * 0.18), fillAlpha = alpha) {
-    const notch = `<rect x="${f(cx - w / 2)}" y="${f(cy - to)}" width="${f(w)}" height="${f(to - from)}" rx="${f(w / 2)}" fill="#fff" opacity="${alpha}"/>`;
-    return `<circle cx="${cx}" cy="${cy}" r="${f(r)}" fill="${HUES[hue].fill}" opacity="${fillAlpha}"/><g transform="rotate(${f(deg)} ${cx} ${cy})">${notch}</g>`;
+    const notch = `<rect x="${f(cx - w / 2)}" y="${f(cy - to)}" width="${f(w)}" height="${f(to - from)}" rx="${f(w / 2)}" fill="${HUES[hue].mark || "#fff"}" opacity="${alpha}"/>`;
+    const ew = Math.max(1.5, r * 0.06), edge = HUES[hue].edge ? `<circle cx="${cx}" cy="${cy}" r="${f(r - ew / 2)}" fill="none" stroke="${HUES[hue].edge}" stroke-width="${f(ew)}" opacity="${fillAlpha}"/>` : "";
+    return `<circle cx="${cx}" cy="${cy}" r="${f(r)}" fill="${HUES[hue].fill}" opacity="${fillAlpha}"/>${edge}<g transform="rotate(${f(deg)} ${cx} ${cy})">${notch}</g>`;
   }
   /* The fixed scale: one tick per click, 0..max, at the angle the pointer uses. */
   function bezel(cx, cy, r, max, value, profile, accent, every, nums, u, alpha = 1) {
@@ -108,13 +114,14 @@ const SuspDial = (() => {
       ${knob(ih, c, c, r, angle(o.inner, o.innerMax), r * 0.28, r * 0.9, dimI)}
       ${o.arrows ? arrows(id, c, c, S / 2 + D * 0.03, o.arrows[0], o.arrows[1]) : ""}</svg>`;
   }
-  function airCap(size) {
-    const c = size / 2, r = size * 0.33;
-    let t = "";
-    for (let i = 0; i < 6; i++) { const [x, y] = polar(c, c, r * 0.8, i * 60); t += `<circle cx="${f(x)}" cy="${f(y)}" r="${f(r * 0.07)}" fill="#17191d"/>`; }
+  /* The cap over the air valve, in the part's colour, with the cross-shaped grip the makers use. */
+  function airCap(size, hue) {
+    const c = size / 2, r = size * 0.33, fill = HUES[hue].fill;
+    const arms = (color, w) => [45, 135].map((a) => { const [x1, y1] = polar(c, c, r * 0.66, a), [x2, y2] = polar(c, c, r * 0.66, a + 180);
+      return `<line x1="${f(x1)}" y1="${f(y1)}" x2="${f(x2)}" y2="${f(y2)}" style="stroke:${color}" stroke-width="${f(r * w)}" stroke-linecap="round"/>`; }).join("");
     return `<svg viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" class="susp-dial">
-      ${base(c, r * 1.18)}<circle cx="${c}" cy="${c}" r="${f(r)}" fill="#2a2d33"/>${t}
-      <circle cx="${c}" cy="${c}" r="${f(r * 0.32)}" fill="#eb6834"/><circle cx="${c}" cy="${c}" r="${f(r * 0.14)}" fill="#2a1a12"/></svg>`;
+      ${base(c, r * 1.18)}<circle cx="${c}" cy="${c}" r="${f(r)}" fill="${fill}"/>
+      ${arms(`color-mix(in srgb, ${fill} 65%, #000)`, 0.5)}${arms(`color-mix(in srgb, ${fill} 84%, #fff)`, 0.36)}</svg>`;
   }
   /* Drag around the dial like turning the knob: clockwise = clicks in. */
   function turnable(node, max, get, set0) {
@@ -172,23 +179,71 @@ let SUSP_ADJ = {};     // "fork_hsc" -> { side, key, short, name, part, max, hue
    to the pump step. It is a first guess: measure again after each change. */
 let SUSP_SAG = {};     // side -> { label, stroke, target, step, lo, hi, mmStep, what, how }
 
-/* The bike, with a fitted fork or shock in place of the stock one when the setup names it. */
-function suspUseKit(bikeId, forkId, shockId) {
+/* Fork travels offered for these bikes, in mm (same as the phone). */
+const suspTravels = (fork) => fork.sizes.filter((mm) => mm >= 150 && mm <= 180);
+/* The parts a rider can pick: the bike's own first, then those made in its size. */
+function suspPartsFor(bike, side) {
+  const all = SUSP_CAT[side === "fork" ? "forks" : "shocks"], stock = bike[side], stroke = suspStroke(bike);
+  return [...all.filter((p) => p.id === stock), ...all.filter((p) => p.id !== stock && (side === "fork" ? suspTravels(p).length : p.sizes.includes(stroke)))];
+}
+const suspStroke = (bike) => parseFloat(bike.shock_size.split("×")[1]);
+/* Black rebound dials get a red scale, so they are told apart from compression. */
+const suspHue = (a) => (a.hue || "black") === "black" && a.out === "faster" ? "black-rebound" : a.hue || "black";
+
+/* The bike, with a fitted fork or shock in place of the stock one when the setup names it. A fitted fork is at
+   `travel` mm when it comes in that travel, else at the catalog's, or 160, or the first one offered. */
+function suspUseKit(bikeId, forkId, shockId, travel) {
   const bike = SUSP_CAT.bikes.find((b) => b.id === bikeId) || SUSP_CAT.bikes[0];
-  const fork = SUSP_CAT.forks.find((f) => f.id === forkId) || SUSP_CAT.forks.find((f) => f.id === bike.fork);
-  const shock = SUSP_CAT.shocks.find((x) => x.id === shockId) || SUSP_CAT.shocks.find((x) => x.id === bike.shock);
+  let fork = SUSP_CAT.forks.find((f) => f.id === forkId) || SUSP_CAT.forks.find((f) => f.id === bike.fork);
+  let shock = SUSP_CAT.shocks.find((x) => x.id === shockId) || SUSP_CAT.shocks.find((x) => x.id === bike.shock);
+  if (fork.id !== bike.fork) {
+    const t = suspTravels(fork), mm = [travel, fork.sizes[0], 160, t[0]].find((x) => t.includes(x));
+    if (mm) fork = { ...fork, travel_mm: mm, sag: { ...fork.sag, stroke_mm: mm } };
+  }
+  shock = { ...shock, sag: { ...shock.sag, stroke_mm: suspStroke(bike) } };
   SUSP_KIT = { bike, fork, shock };
   SUSP_ADJ = {};
   for (const [side, part] of [["fork", fork], ["shock", shock]]) {
     for (const a of part.adjusters) {
-      SUSP_ADJ[`${side}_${a.id}`] = { side, key: a.id, short: a.short, name: a.name || a.short, part: a.part || "knob", max: a.max ?? null,
-        hue: a.hue || "black", out: a.out, in: a.in, partner: a.partner ? `${side}_${a.partner}` : null, start: a.start ?? null, where: a.where || "", what: a.what || "" };
+      SUSP_ADJ[`${side}_${a.id}`] = { side, key: a.id, short: a.short, name: a.name || a.short, part: a.tool || a.part || "knob", outer: (a.part || "").startsWith("outer"), max: a.max ?? null,
+        hue: suspHue(a), out: a.out, in: a.in, partner: a.partner ? `${side}_${a.partner}` : null, start: a.start ?? null, where: a.where || "", what: a.what || "" };
     }
     const g = part.sag;
-    SUSP_SAG[side] = { label: side === "fork" ? "Fork" : "Shock", stroke: g.stroke_mm, target: g.target_pct, step: g.psi_step, lo: g.psi_lo, hi: g.psi_hi,
-      mmStep: g.mm_step, what: g.what, how: g.how };
+    SUSP_SAG[side] = { label: side === "fork" ? "Fork" : "Shock", stroke: g.stroke_mm, target: g.target_pct, step: g.psi_step, lo: g.psi_lo,
+      hi: g.psi_hi_long && g.stroke_mm >= g.psi_hi_long.from_mm ? g.psi_hi_long.psi : g.psi_hi, mmStep: g.mm_step, what: g.what, how: g.how };
   }
 }
+
+/* The dial a partner sits round, when one is inside the other: [outer, inner] ids, else null. */
+function suspConcentric(id) {
+  const two = SUSP_ADJ[id].partner;
+  if (!two) return null;
+  return SUSP_ADJ[id].outer ? [id, two] : SUSP_ADJ[two].outer ? [two, id] : null;
+}
+
+/* Volume spacers or tokens: whole numbers, shown divided by the scale; not set when absent. Same rules as the phone. */
+const suspSpacerRow = (side) => (suspPart(side).spacers?.rows || []).find((r) => r.mm === SUSP_SAG[side].stroke) || null;
+const suspSpacers = (o, side) => o[side].spacers ?? -1;
+const suspSpNum = (sp, v) => v < 0 ? "—" : String(v / (sp.scale || 1));
+const suspSpText = (sp, v) => suspSpNum(sp, v) + (sp.unit && v >= 0 ? ` ${sp.unit}` : "");
+const suspSpName = (sp) => sp.name.startsWith("Bottomless") ? sp.name : sp.name[0].toLowerCase() + sp.name.slice(1);
+const suspSpBrief = (sp) => sp.position ? "Position" : sp.name.startsWith("Bottomless") ? "Tokens" : sp.name === "Volume spacer" ? "Spacer" : "Spacers";
+/* The highest pressure the maker allows with the spacers fitted. */
+function suspMaxPsi(side, spacers) {
+  const low = suspPart(side).spacers?.psi_hi;
+  return low && spacers >= low.from ? Math.min(SUSP_SAG[side].hi, low.psi) : SUSP_SAG[side].hi;
+}
+/* Keeps a setup's spacers and pressures inside what the maker allows at this size. */
+function suspWithinLimits(o) {
+  for (const side of ["fork", "shock"]) {
+    const row = suspSpacerRow(side), n = suspSpacers(o, side);
+    if (!row || n < 0) delete o[side].spacers; else o[side].spacers = Math.min(n, row.max);
+    for (const id of suspIds(side)) { const k = SUSP_ADJ[id].key; if (o[side][k] > (SUSP_ADJ[id].max ?? 99)) o[side][k] = SUSP_ADJ[id].max ?? 99; }
+    o[side].psi = Math.max(SUSP_SAG[side].lo, Math.min(suspMaxPsi(side, suspSpacers(o, side)), o[side].psi));
+  }
+  return o;
+}
+const suspSetSpacers = (o, side, n) => { o[side].spacers = Math.max(0, n); suspWithinLimits(o); };
 
 /* Where a bike-and-parts setup is kept among the others: the bike id, plus the parts when one is swapped (same as the phone). */
 const suspKitKey = (k = SUSP_KIT) => k.fork.id === k.bike.fork && k.shock.id === k.bike.shock ? k.bike.id : `${k.bike.id}|${k.fork.id}|${k.shock.id}`;
@@ -204,28 +259,30 @@ function suspDefaultProfiles(d) {
 
 /* Switches to another bike, or a fork or shock fitted: this setup is kept, and the other one comes back as it was,
    or starts from the suggested start for the rider. Same rules as the phone. */
-function suspPickKit(bikeId, forkId, shockId) {
+function suspPickKit(bikeId, forkId, shockId, travel) {
   const oldKit = SUSP_KIT, oldKey = suspKitKey();
   // An Ask AI answer names the old parts' dials; it does not carry over.
   suspAi.answer = null; suspAi.error = "";
   const others = { ...(suspState.other_bikes || {}) };
   const cur = { ...suspState }; delete cur.other_bikes;
   others[oldKey] = cur;
-  suspUseKit(bikeId, forkId, shockId);
+  suspUseKit(bikeId, forkId, shockId, travel);
   const key = suspKitKey(), saved = others[key];
   delete others[key];
   if (saved) {
     suspState = { ...saved };
+    suspUseKit(bikeId, forkId, shockId, saved.fork_travel_mm);
   } else {
     const sameBike = SUSP_KIT.bike.id === oldKit.bike.id;
     const wheel = sameBike && SUSP_KIT.bike.wheels.includes(cur.wheel) ? cur.wheel : SUSP_KIT.bike.wheels[0];
     const base = calculateSuspBaseline(cur.weight_lbs, cur.style, wheel, null);
     // A fork or shock swapped on the same bike: the other part keeps its settings.
     for (const side of ["fork", "shock"]) if (sameBike && SUSP_KIT[side].id === oldKit[side].id) base[side] = { ...cur[side] };
+    suspWithinLimits(base);
     suspState = { weight_lbs: cur.weight_lbs, style: cur.style, wheel, fork: base.fork, shock: base.shock, sag: {}, active_profile: "custom", profiles: [] };
   }
   suspState.bike = SUSP_KIT.bike.id;
-  if (SUSP_KIT.fork.id !== SUSP_KIT.bike.fork) suspState.fork_part = SUSP_KIT.fork.id; else delete suspState.fork_part;
+  if (SUSP_KIT.fork.id !== SUSP_KIT.bike.fork) { suspState.fork_part = SUSP_KIT.fork.id; suspState.fork_travel_mm = SUSP_SAG.fork.stroke; } else { delete suspState.fork_part; delete suspState.fork_travel_mm; }
   if (SUSP_KIT.shock.id !== SUSP_KIT.bike.shock) suspState.shock_part = SUSP_KIT.shock.id; else delete suspState.shock_part;
   suspState.other_bikes = others;
   const d = suspDefault();
@@ -235,6 +292,23 @@ function suspPickKit(bikeId, forkId, shockId) {
   // Same rule as on load: no saved choice means the first profile; the old "Working Setup" means none.
   if (!suspState.active_profile) suspState.active_profile = suspState.profiles[0]?.name || "custom";
   else if (suspState.active_profile === "Working Setup") suspState.active_profile = "custom";
+  saveSuspensionData(); renderSuspensionBody();
+}
+
+/* The same fork at another travel: one still at its starting values moves to the ones for the new travel; one the
+   rider has changed stays. Same rule as the phone. */
+function suspResize(mm) {
+  const s = suspState, was = calculateSuspBaseline(s.weight_lbs, s.style, s.wheel, s);
+  const untouched = s.fork.psi === was.fork.psi && suspIds("fork").every((id) => suspGet(s, id) === suspGet(was, id));
+  suspUseKit(s.bike, s.fork_part, s.shock_part, mm);
+  s.fork_travel_mm = SUSP_SAG.fork.stroke;
+  if (untouched) {
+    const to = calculateSuspBaseline(s.weight_lbs, s.style, s.wheel, s);
+    s.fork.psi = to.fork.psi;
+    for (const id of suspIds("fork")) s.fork[SUSP_ADJ[id].key] = to.fork[SUSP_ADJ[id].key];
+  }
+  suspWithinLimits(s);
+  s.profiles.forEach(suspWithinLimits);
   saveSuspensionData(); renderSuspensionBody();
 }
 
@@ -252,62 +326,120 @@ function suspChartRow(part, w) {
   return c.find((r) => w >= r.min && w < r.max) || (w < c[0].min ? c[0] : c[c.length - 1]);
 }
 
-/* Starting point from rider weight, riding style and wheel setup (same rule as the phone):
-   each part's chart, the maker's starting clicks, the catalog default, then the style's offsets. */
+/* Starting values as straight lines over rider weight, for the fork travel nearest to this one; every bike here is
+   an e-bike, so what the maker adds for one is added. */
+function suspAtWeight(part, side, weight) {
+  const near = (l) => l.travels?.length ? Math.min(...l.travels.map((t) => Math.abs(t - SUSP_SAG[side].stroke))) : 0;
+  const best = (part.by_weight || []).reduce((b, l) => !b || near(l) < near(b) ? l : b, null), out = {};
+  if (!best) return out;
+  const w = weight + (best.ebike_lbs || 0);
+  for (const [k, line] of Object.entries(best.lines)) {
+    const last = line[line.length - 1];
+    let v;
+    if (w <= line[0][0]) v = line[0][1];
+    else if (w >= last[0]) v = last[1];
+    else {
+      const i = line.findLastIndex((p) => p[0] <= w), [w0, v0] = line[i], [w1, v1] = line[i + 1];
+      v = v0 + (v1 - v0) * (w - w0) / (w1 - w0);
+    }
+    out[k] = Math.round(v) + (k === "psi" ? best.ebike_psi || 0 : 0);
+  }
+  return out;
+}
+
+/* Clicks to turn, held to one on a dial with so few that each is a large step (RockShox's five positions). */
+const suspTurnBy = (id, n) => (SUSP_ADJ[id].max ?? 99) <= 4 ? Math.max(-1, Math.min(1, n)) : n;
+
+/* Starting point from rider weight, riding style and wheel setup (same rule as the phone): each part's chart, its
+   lines by weight, the maker's starting clicks, the catalog default, then the style's offsets. */
 function calculateSuspBaseline(weight, style, wheel, current) {
-  const out = {};
+  const out = {}, own = new Set();
   for (const side of ["fork", "shock"]) {
-    const part = suspPart(side), row = suspChartRow(part, weight), d = part.default || {}, table = SUSP_KIT.bike.shock_psi_kg || [];
+    const part = suspPart(side), row = suspChartRow(part, weight), lines = suspAtWeight(part, side, weight), d = part.default || {}, table = SUSP_KIT.bike.shock_psi_kg || [];
     let psi;
     if (side === "shock" && table.length) {
       const kg = weight / 2.20462;
       psi = table.reduce((b, r) => Math.abs(r[0] - kg) < Math.abs(b[0] - kg) ? r : b)[1];
-    } else psi = row?.psi ?? (part.psi_rule === "weight" ? weight : null) ?? d.psi ?? current?.[side]?.psi ?? SUSP_SAG[side].lo;
+    } else psi = row?.psi_ebike ?? row?.psi ?? lines.psi ?? (part.psi_rule === "weight" ? weight : null) ?? d.psi ?? current?.[side]?.psi ?? SUSP_SAG[side].lo;
     const byPsi = (part.rebound_by_psi || []).find((r) => psi >= r.lo && psi < r.hi);
     const o = { psi };
     for (const id of suspIds(side)) {
       const a = SUSP_ADJ[id];
-      o[a.key] = row?.[a.key] ?? byPsi?.[a.key] ?? a.start ?? d[a.key] ?? current?.[side]?.[a.key] ?? -1;
+      const v = row?.[a.key] ?? lines[a.key] ?? byPsi?.[a.key] ?? a.start ?? d[a.key];
+      // A dial with only the rider's own value: a riding style would move it again each time it is applied.
+      if (v == null) own.add(id);
+      o[a.key] = v ?? current?.[side]?.[a.key] ?? -1;
     }
+    if (current?.[side]?.spacers >= 0) o.spacers = current[side].spacers;
     out[side] = o;
   }
-  const bump = (side, key, n) => { const id = `${side}_${key}`; if (SUSP_ADJ[id] && out[side][key] >= 0) out[side][key] = suspClamp(id, out[side][key] + n); };
+  const bump = (side, key, n) => { const id = `${side}_${key}`; if (SUSP_ADJ[id] && !own.has(id) && out[side][key] >= 0) out[side][key] = suspClamp(id, out[side][key] + suspTurnBy(id, n)); };
   if (wheel === "mullet" && SUSP_KIT.bike.wheels[0] !== "mullet") out.shock.psi += 5;
   if (style === "plush") { out.fork.psi -= 4; out.shock.psi -= 8; bump("fork", "lsc", 2); bump("fork", "hsc", 1); bump("shock", "lsc", 2); }
   else if (style === "enduro") { out.fork.psi += 4; out.shock.psi += 8; bump("fork", "lsc", -2); bump("fork", "hsc", -1); bump("shock", "lsc", -2); }
   else if (style === "park") { out.fork.psi += 7; out.shock.psi += 15; bump("fork", "lsc", -3); bump("fork", "hsc", -2); bump("fork", "hsr", -1); bump("shock", "lsr", -1); }
   for (const side of ["fork", "shock"]) if (suspPart(side).lever) out[side].lever = suspPart(side).lever.positions[0];
-  return out;
+  return suspWithinLimits(out);
 }
 
-/* Diagnose: each fix turns dials by role; a symptom is hidden when the bike lacks one. */
+/* Diagnose: each fix turns dials by role or changes the volume spacers; a symptom is hidden when the bike has neither. */
 const suspTurn = ([side, key, n]) => {
-  const a = SUSP_ADJ[`${side}_${key}`], k = Math.abs(n);
+  const id = `${side}_${key}`, a = SUSP_ADJ[id], k = Math.abs(suspTurnBy(id, n));
   return `the ${side}'s ${a.name} ${k} ${k === 1 ? "click" : "clicks"} ${n < 0 ? `clockwise (${a.in})` : `counter-clockwise (${a.out})`}`;
 };
 const SUSP_SYMPTOM_DEFS = [
-  { name: "Fork dives under braking or in steep berms", summary: "Fork LSC is not holding the front up.", steps: [["fork", "lsc", -2]],
-    text: (t) => `Turn ${t[0]}. It props the front up under braking without making square-edge hits harsh.` },
+  { name: "Fork dives under braking or in steep berms", summary: "The fork has too little compression support.", steps: [["fork", "lsc", -2]],
+    text: (t) => `Turn ${t[0]}. It props the front up under braking${SUSP_ADJ.fork_hsc ? " without making square-edge hits harsh." : ", and hits feel firmer too."}` },
   { name: "Harsh hands and arm pump in rock gardens", summary: "High-speed compression is too firm and spikes on sharp edges.", steps: [["fork", "hsc", 2]],
     text: (t) => `Turn ${t[0]}. Also check the front tire is at 21–24 psi.` },
   { name: "Rear kicks up on jumps", summary: "Shock rebound is too fast and kicks the rear up when unweighting.", steps: [["shock", "lsr", -2]],
     text: (t) => `Turn ${t[0]}.` },
   { name: "Rear packs down and gets harsh over repeated bumps", summary: "Rebound is too slow, so the shock cannot recover before the next hit.", steps: [["shock", "lsr", 2]],
     text: (t) => `Turn ${t[0]}.` },
-  { name: "Harsh bottom-out on medium drops", summary: "Not enough end-stroke support.", steps: [["fork", "hsc", -1]],
-    text: (t) => `If sag is right, turn ${t[0]}.${suspPart("shock").tips?.bottoming ? " " + suspPart("shock").tips.bottoming : ""}` },
+  { name: "Fork bottoms out too easily", summary: "Not enough support at the end of the fork's travel.", steps: [["fork", "hsc", -1]], spacer: ["fork", true],
+    text: (t) => `Turn ${t[0]}.` },
+  { name: "Shock bottoms out too easily", summary: "Not enough support at the end of the shock's stroke.", steps: [["shock", "hsc", -1]], spacer: ["shock", true],
+    text: (t) => `Turn ${t[0]}.` },
+  { name: "Fork never uses all its travel", summary: "The fork gets too firm near the end of its travel.", steps: [], spacer: ["fork", false] },
+  { name: "Shock never uses all its stroke", summary: "The shock gets too firm near the end of its stroke.", steps: [], spacer: ["shock", false] },
   { name: "Rear tire skips and loses grip on loose climbs", summary: "The rear is too stiff to follow loose rock and roots.", steps: [["shock", "lsr", 1], ["shock", "lsc", 1]],
     text: (t) => `Turn ${t[0]} and ${t[1]}, so the tire can trace the ground under motor torque.` },
   { name: "Front wanders or lifts on steep climbs (120 Nm boost)", summary: "Motor torque squats the rear suspension.", steps: [["shock", "lsc", -2]],
     text: (t) => `Turn ${t[0]} to hold the seat angle without losing grip.` },
 ];
+/* The spacer count to go to, or null when it is not known or already at its limit. */
+function suspSpacersTo(s, [side, up]) {
+  const now = suspSpacers(s, side), change = suspPart(side).spacers.change || 1;
+  if (now < 0) return null;
+  const to = Math.max(0, Math.min(suspSpacerRow(side).max, up ? now + change : now - change));
+  return to === now ? null : to;
+}
+function suspSpacerText(s, [side, up], also) {
+  const sp = suspPart(side).spacers, name = suspSpName(sp), now = suspSpacers(s, side), to = suspSpacersTo(s, [side, up]), row = suspSpacerRow(side);
+  const many = sp.name.endsWith("s"), is = many ? "are" : "is";
+  if (to != null) return `If sag is right, ${sp.position ? "moving the token" : `changing the ${name}`} from ${suspSpNum(sp, now)} to ${suspSpText(sp, to)}${up ? ` (maximum ${suspSpText(sp, row.max)})` : ""} ${also}helps.`;
+  if (now >= 0) return up ? `The ${name} ${is} already at the maximum, ${suspSpText(sp, now)}.` : `The ${name} ${is} already at 0.`;
+  const what = sp.position ? (up ? "a higher token position" : "a lower token position") : many ? `${up ? "more" : "fewer"} ${name}` : `a ${up ? "larger" : "smaller"} ${name}`;
+  return `If sag is right, ${what} ${also}${many ? "help" : "helps"}. The ${side}'s ${name} ${is} not set in the app.`;
+}
 function suspSymptoms(s) {
-  return SUSP_SYMPTOM_DEFS.filter((d) => d.steps.every(([side, key]) => SUSP_ADJ[`${side}_${key}`] && (!s || s[side][key] >= 0))).map((d) => ({
-    name: d.name, summary: d.summary,
-    remedy: d.text(d.steps.map(suspTurn)),
-    action: d.steps.map(([side, key, n]) => { const a = SUSP_ADJ[`${side}_${key}`], k = Math.abs(n); return `${side === "fork" ? "Fork" : "Shock"} ${a.short} ${k} ${k === 1 ? "click" : "clicks"} ${n < 0 ? a.in : a.out}`; }).join(", "),
-    apply: (s) => { for (const [side, key, n] of d.steps) if (s[side][key] >= 0) s[side][key] = suspClamp(`${side}_${key}`, s[side][key] + n); },
-  }));
+  return SUSP_SYMPTOM_DEFS.map((d) => {
+    const dials = d.steps.length > 0 && d.steps.every(([side, key]) => SUSP_ADJ[`${side}_${key}`] && s[side][key] >= 0);
+    const spacer = d.spacer && suspSpacerRow(d.spacer[0]) ? d.spacer : null;
+    if (!dials && !spacer) return null;
+    const fixes = [];
+    if (dials) fixes.push({
+      action: d.steps.map(([side, key, n]) => { const id = `${side}_${key}`, a = SUSP_ADJ[id], k = Math.abs(suspTurnBy(id, n)); return `${side === "fork" ? "Fork" : "Shock"} ${a.short} ${k} ${k === 1 ? "click" : "clicks"} ${n < 0 ? a.in : a.out}`; }).join(", "),
+      apply: (o) => { for (const [side, key, n] of d.steps) { const id = `${side}_${key}`; if (o[side][key] >= 0) o[side][key] = suspClamp(id, o[side][key] + suspTurnBy(id, n)); } },
+    });
+    const to = spacer ? suspSpacersTo(s, spacer) : null;
+    if (to != null) {
+      const side = spacer[0], sp = suspPart(side).spacers;
+      fixes.push({ action: `${side === "fork" ? "Fork" : "Shock"} ${suspSpName(sp)} ${suspSpNum(sp, suspSpacers(s, side))} → ${suspSpText(sp, to)}`, apply: (o) => suspSetSpacers(o, side, to) });
+    }
+    return { name: d.name, summary: d.summary, fixes,
+      remedy: [dials ? d.text(d.steps.map(suspTurn)) : null, spacer ? suspSpacerText(s, spacer, dials ? "also " : "") : null].filter(Boolean).join(" ") };
+  }).filter(Boolean);
 }
 
 /* The tiles for one part: the catalog's layout, or one made from its adjusters (same rule as the phone). */
@@ -318,10 +450,14 @@ function suspLayout(side) {
   for (const a of part.adjusters) {
     if (seen.has(a.id)) continue;
     seen.add(a.id);
-    if (a.partner) { seen.add(a.partner); tiles.push({ type: "pair", of: [a.id], label: a.out === "faster" ? "Rebound" : "Compression" }); }
+    // Two dials that are not one inside the other are drawn side by side.
+    if (a.partner && suspConcentric(`${side}_${a.id}`)) { seen.add(a.partner); tiles.push({ type: "pair", of: [a.id], label: a.out === "faster" ? "Rebound" : "Compression" }); }
     else singles.push(a.id);
   }
-  for (let i = 0; i < singles.length; i += 2) tiles.push({ type: "dials", of: singles.slice(i, i + 2), label: "Dials" });
+  // Compression and rebound in tiles of their own when there are more than two; else side by side.
+  const faster = (k) => SUSP_ADJ[`${side}_${k}`].out === "faster", chunk = (l) => l.length ? [l.slice(0, 2), ...chunk(l.slice(2))] : [];
+  const groups = singles.length > 2 ? [...chunk(singles.filter((k) => !faster(k))), ...chunk(singles.filter(faster))] : chunk(singles);
+  for (const of of groups) tiles.push({ type: "dials", of, label: of.every(faster) ? "Rebound" : of.some(faster) ? "Dials" : "Compression" });
   if (tiles.length % 2 === 1 && tiles.some((t) => t.type === "pair")) tiles.push({ type: "legend", of: [], label: "" });
   const rows = [];
   for (let i = 0; i < tiles.length; i += 2) rows.push({ note: null, tiles: tiles.slice(i, i + 2) });
@@ -336,7 +472,7 @@ function suspSagRead(s, side) {
   const ok = Math.abs(pct - c.target) <= 1.5;
   const base = r.psi ?? s[side].psi;
   let psi = Math.round((base + (base * pct / c.target - base) / 2) / c.step) * c.step;
-  psi = Math.max(c.lo, Math.min(c.hi, psi));
+  psi = Math.max(c.lo, Math.min(suspMaxPsi(side, suspSpacers(s, side)), psi));
   return { mm: r.mm, pct, stale, ok, suggest: psi, at: r.at, measuredPsi: base };
 }
 
@@ -398,6 +534,7 @@ function suspFill(o, d) {
     if (lever && !lever.positions.includes(o[side].lever)) o[side].lever = lever.positions[0];
   }
   if (!SUSP_KIT.bike.wheels.includes(o.wheel)) o.wheel = SUSP_KIT.bike.wheels[0];
+  suspWithinLimits(o);
 }
 
 async function loadSuspensionData() {
@@ -417,7 +554,7 @@ async function loadSuspensionData() {
     try { suspState = JSON.parse(localStorage.getItem(SUSP_LOCAL)); } catch (e) { suspState = null; }
     suspSyncNote = note;
   }
-  suspUseKit(suspState?.bike, suspState?.fork_part, suspState?.shock_part);
+  suspUseKit(suspState?.bike, suspState?.fork_part, suspState?.shock_part, suspState?.fork_travel_mm);
   if (!suspState) suspState = suspDefault();
   suspState.bike = SUSP_KIT.bike.id;
   const d = suspDefault();
@@ -459,6 +596,11 @@ function suspChanges() {
     if (now !== was) out.push([`${a.side === "fork" ? "Fork" : "Shock"} ${a.short}`, was, now, ""]);
   }
   if (suspState.shock.psi !== p.shock.psi) out.push(["Shock air", p.shock.psi, suspState.shock.psi, " psi"]);
+  for (const side of ["fork", "shock"]) {
+    // A profile saved before the spacers were kept says nothing about them.
+    const was = suspSpacers(p, side), now = suspSpacers(suspState, side);
+    if (was >= 0 && was !== now) { const sp = suspPart(side).spacers; out.push([`${side === "fork" ? "Fork" : "Shock"} ${suspSpName(sp)}`, suspSpText(sp, was), suspSpText(sp, now), ""]); }
+  }
   return out;
 }
 
@@ -537,15 +679,16 @@ function openDialEditor(id) {
       const group = a.out === "faster" ? "rebound" : "compression";
       const title = `${a.side === "fork" ? "Fork" : "Shock"} ${group}${a.partner || a.short.toLowerCase() === group ? "" : ` (${a.short})`}`;
       let dialHtml = "";
-      if (a.max == null || (a.partner && SUSP_ADJ[a.partner].max == null)) {
+      const pair = suspConcentric(cur);
+      if (a.max == null || (pair && SUSP_ADJ[a.partner].max == null)) {
         dialHtml = "";
-      } else if (a.partner) {
-        const o = a.part === "outer ring" ? cur : a.partner, i = a.part === "inner knob" ? cur : a.partner;
+      } else if (pair) {
+        const [o, i] = pair;
         const O = SUSP_ADJ[o], I = SUSP_ADJ[i];
         dialHtml = SuspDial.pair({ size: 330, hue: O.hue, innerHue: I.hue, outer: suspGet(suspState, o), outerMax: O.max, outerProfile: p ? suspGet(p, o) : null,
           inner: suspGet(suspState, i), innerMax: I.max, innerProfile: p ? suspGet(p, i) : null, focus: cur === o ? "outer" : "inner", arrows: [a.out, a.in] });
       } else {
-        dialHtml = SuspDial.single({ size: 330, max: a.max, value: v, profile: pv, hue: a.hue, arrows: [a.out, a.in] });
+        dialHtml = SuspDial.single({ size: 330, max: a.max, value: v, profile: pv, hue: a.hue, every: a.max <= 8 ? 1 : 2, arrows: [a.out, a.in] });
       }
       const dialWrap = el("div", { class: "susp-bigdial" });
       dialWrap.innerHTML = dialHtml;
@@ -563,7 +706,7 @@ function openDialEditor(id) {
         el("div", { class: "susp-modal-head" }, el("div", {}, el("h2", { text: title }), el("p", { class: "note", text: a.where })),
           el("button", { type: "button", class: "susp-x", "aria-label": "Close", onclick: close }, icon("close"))),
         a.partner ? (() => {
-          const o = a.part === "outer ring" ? cur : a.partner, i = a.part === "inner knob" ? cur : a.partner;
+          const [o, i] = pair || suspIds(a.side).filter((x) => x === cur || x === a.partner);
           return el("div", { class: "susp-seg" },
             el("button", { type: "button", class: cur === o ? "on" : "", text: `${SUSP_ADJ[o].short} · ${SUSP_ADJ[o].part}`, onclick: () => { cur = o; draw(); } }),
             el("button", { type: "button", class: cur === i ? "on" : "", text: `${SUSP_ADJ[i].short} · ${SUSP_ADJ[i].part}`, onclick: () => { cur = i; draw(); } }));
@@ -575,8 +718,8 @@ function openDialEditor(id) {
           el("div", { class: "susp-count" }, el("b", { text: suspShow(v) }), el("small", { text: v < 0 ? "not set" : a.max != null ? `of ${a.max} out` : "clicks out" })),
           el("button", { type: "button", class: "susp-step", onclick: () => set(v < 0 ? 0 : v + 1) }, el("b", { text: "1 click out ↺" }), el("small", { text: a.out }))),
         el("div", { class: "susp-actions" },
-          el("button", { type: "button", class: "susp-btn ghost", disabled: pv == null || pv === v,
-            text: pv == null ? "Reset" : `Reset to ${pv}${pv === v || v < 0 ? "" : ` · ${Math.abs(v - pv)} ${pv < v ? "↻" : "↺"}`}`, onclick: () => set(pv) }),
+          el("button", { type: "button", class: "susp-btn ghost", disabled: pv == null || pv < 0 || pv === v,
+            text: pv == null || pv < 0 ? "Reset" : `Reset to ${pv}${pv === v || v < 0 ? "" : ` · ${Math.abs(v - pv)} ${pv < v ? "↻" : "↺"}`}`, onclick: () => set(pv) }),
           el("button", { type: "button", class: "susp-btn", text: "Done", onclick: close })),
       );
     };
@@ -586,9 +729,9 @@ function openDialEditor(id) {
 
 function openAirEditor(side) {
   suspModal((box, close) => {
-    const fork = side === "fork", g = SUSP_SAG[side], step = g.step, lo = g.lo, hi = g.hi, sagMm = g.stroke * g.target / 100;
+    const fork = side === "fork", g = SUSP_SAG[side], step = g.step, lo = g.lo, hi = suspMaxPsi(side, suspSpacers(suspState, side)), sagMm = g.stroke * g.target / 100;
     const draw = () => {
-      const p = suspActive(), v = suspState[side].psi, pv = p ? p[side].psi : null;
+      const p = suspActive(), v = suspState[side].psi, pv = p ? Math.min(hi, p[side].psi) : null;
       const set = (x) => { suspState[side].psi = Math.max(lo, Math.min(hi, x)); saveSuspensionData(); draw(); };
       box.replaceChildren(
         el("div", { class: "susp-modal-head" }, el("div", {}, el("h2", { text: fork ? "Fork air" : "Shock air" }),
@@ -603,6 +746,34 @@ function openAirEditor(side) {
         el("div", { class: "susp-actions" },
           el("button", { type: "button", class: "susp-btn ghost", disabled: pv == null || pv === v,
             text: pv == null ? "Reset" : `Reset to ${pv}${pv === v ? "" : ` · ${pv > v ? "+" : "−"}${Math.abs(pv - v)}`}`, onclick: () => set(pv) }),
+          el("button", { type: "button", class: "susp-btn", text: "Done", onclick: close })),
+      );
+    };
+    draw();
+  });
+}
+
+function openSpacerEditor(side) {
+  const sp = suspPart(side).spacers, row = suspSpacerRow(side), name = suspSpName(sp), many = sp.name.endsWith("s"), travel = side === "fork" ? "travel" : "stroke";
+  suspModal((box, close) => {
+    const draw = () => {
+      const v = suspSpacers(suspState, side), first = Math.max(0, row.stock_ebike ?? row.stock ?? 0), stock = row.stock_ebike ?? row.stock ?? null;
+      const p = suspActive(), pv = p && suspSpacers(p, side) >= 0 ? Math.min(row.max, suspSpacers(p, side)) : null;
+      const set = (x) => { suspSetSpacers(suspState, side, x); saveSuspensionData(); draw(); };
+      box.replaceChildren(
+        el("div", { class: "susp-modal-head" }, el("div", {}, el("h2", { text: `${side === "fork" ? "Fork" : "Shock"} ${name}` }),
+          el("p", { class: "note", text: sp.position ? "A higher position gives more support near the end of the stroke." : `${many ? "They fill part of the air chamber and add" : "It fills part of the air chamber and adds"} support near the end of the ${travel}.` })),
+          el("button", { type: "button", class: "susp-x", "aria-label": "Close", onclick: close }, icon("close"))),
+        el("div", { class: "susp-steps", style: "margin-top:18px" },
+          el("button", { type: "button", class: "susp-step", disabled: v === 0, onclick: () => set(v < 0 ? first : v - 1) }, el("b", { text: `− ${suspSpNum(sp, 1)}` }), el("small", { text: "less support" })),
+          el("div", { class: "susp-count" }, el("b", { text: suspSpNum(sp, v) }), el("small", { text: v < 0 ? "not set" : `of ${suspSpText(sp, row.max)}` })),
+          el("button", { type: "button", class: "susp-step", disabled: v >= row.max, onclick: () => set(v < 0 ? first : v + 1) }, el("b", { text: `+ ${suspSpNum(sp, 1)}` }), el("small", { text: "more support" }))),
+        el("p", { text: `At ${row.mm} mm of ${travel}: ${stock != null ? `${suspSpText(sp, stock)} from the factory, ` : ""}${suspSpText(sp, row.max)} at most.${stock == null ? " The factory setting depends on the bike." : ""}` }),
+        sp.psi_hi && sp.psi_hi.from <= row.max ? el("p", { text: `With ${suspSpText(sp, sp.psi_hi.from)} or more, the maximum pressure is ${sp.psi_hi.psi} psi. The app lowers a higher pressure to ${sp.psi_hi.psi} psi.` }) : null,
+        sp.note ? el("p", { class: "note", text: sp.note }) : null,
+        el("p", { class: "note", text: `Let out all the air before opening the ${side}. A change here also affects sag.` }),
+        el("div", { class: "susp-actions" },
+          el("button", { type: "button", class: "susp-btn ghost", disabled: pv == null || pv === v, text: pv == null ? "Reset" : `Reset to ${suspSpNum(sp, pv)}`, onclick: () => set(pv) }),
           el("button", { type: "button", class: "susp-btn", text: "Done", onclick: close })),
       );
     };
@@ -636,7 +807,7 @@ function openProfiles() {
           el("button", { type: "button", class: "susp-x", "aria-label": "Close", onclick: close }, icon("close"))),
         active && changes.length ? el("div", { class: "susp-unsaved" },
           el("b", { text: `${changes.length} unsaved ${changes.length === 1 ? "change" : "changes"} from "${active.name}"` }),
-          ...changes.map(([l, a, b, u]) => el("div", { class: "mono", text: `${l}: ${a} → ${b}${u}` })),
+          ...changes.map(([l, a, b, u]) => el("div", { class: "mono", text: `${l}: ${typeof a === "number" ? suspShow(a) : a} → ${typeof b === "number" ? suspShow(b) : b}${u}` })),
           el("button", { type: "button", class: "susp-btn", text: `Save to "${active.name}"`, onclick: () => {
             const i = suspState.profiles.findIndex((x) => x.name === active.name);
             suspState.profiles[i] = suspSnapshot(active.name); saveSuspensionData(); draw();
@@ -753,6 +924,13 @@ function renderSuspensionBody() {
       vals([[a.short, suspGet(s, id), suspOf(id), isCh(id)]]));
   };
   const airBadge = (side) => p && s[side].psi !== p[side].psi ? `${s[side].psi - p[side].psi > 0 ? "+" : ""}${s[side].psi - p[side].psi} psi` : null;
+  const spacerBtn = (side) => {
+    const sp = suspPart(side).spacers, row = suspSpacerRow(side);
+    if (!row) return null;
+    const v = suspSpacers(s, side), was = p ? suspSpacers(p, side) : -1;
+    return el("button", { type: "button", class: "susp-btn ghost", id: `susp-spacers-${side}`, onclick: () => openSpacerEditor(side) },
+      `${suspSpBrief(sp)} `, el("b", { class: was >= 0 && was !== v ? "susp-amber" : "", text: suspSpNum(sp, v) }), v < 0 ? "" : `/${suspSpNum(sp, row.max)}`);
+  };
   const partCard = (side) => {
     const part = suspPart(side), g = SUSP_SAG[side], sagMm = g.stroke * g.target / 100;
     const spec = [part.name, side === "fork" ? (part.travel_mm ? `${part.travel_mm} mm` : null) : SUSP_KIT.bike.shock_size, `sag ${g.target}% (${(sagMm / 25.4).toFixed(2)}")`].filter(Boolean).join(", ");
@@ -763,19 +941,21 @@ function renderSuspensionBody() {
       kids.push(el("div", { class: "susp-tiles" }, ...row.tiles.map((t) => {
         if (t.type === "air") {
           const lv = hasLeverTile ? [] : (lever(side) || []);
-          if (side === "fork") return tile(t.label || "Air", airBadge(side), () => openAirEditor(side),
-            svgNode(SuspDial.airCap(130)), vals([["Air", s[side].psi, " psi", !!airBadge(side)]]), ...lv);
+          if (side === "fork") return el("div", { class: "susp-tile" },
+            el("span", { class: "susp-tile-label", text: t.label || "Air" }),
+            airBadge(side) ? el("span", { class: "susp-badge", text: airBadge(side) }) : null,
+            el("button", { type: "button", class: "susp-mini", "aria-label": `Fork air, ${s.fork.psi} psi`, onclick: () => openAirEditor(side) },
+              svgNode(SuspDial.airCap(130, part.air_hue || "black")), vals([["Air", s[side].psi, " psi", !!airBadge(side)]])), spacerBtn(side), ...lv);
           return el("div", { class: "susp-tile" },
             el("span", { class: "susp-tile-label", text: t.label || "Air" }),
             airBadge(side) ? el("span", { class: "susp-badge", text: airBadge(side) }) : null,
             el("button", { type: "button", class: "susp-airbig", onclick: () => openAirEditor(side) },
               el("b", { class: airBadge(side) ? "susp-amber" : "", text: String(s[side].psi) }), el("span", { class: "note", text: " psi" })),
-            ...lv);
+            spacerBtn(side), ...lv);
         }
         if (t.type === "lever") return el("div", { class: "susp-tile" }, el("span", { class: "susp-tile-label", text: t.label || "Lever" }), ...(lever(side) || []));
         if (t.type === "pair") {
-          const one = `${side}_${t.of[0]}`, two = SUSP_ADJ[one].partner;
-          const o = SUSP_ADJ[one].part === "outer ring" ? one : two, i = o === one ? two : one, O = SUSP_ADJ[o], I = SUSP_ADJ[i];
+          const [o, i] = suspConcentric(`${side}_${t.of[0]}`), O = SUSP_ADJ[o], I = SUSP_ADJ[i];
           return tile(t.label, badgeFor(o, i), () => openDialEditor(i),
             O.max != null && I.max != null ? svgNode(SuspDial.pair({ size: 130, hue: O.hue, innerHue: I.hue, outer: suspGet(s, o), outerMax: O.max, inner: suspGet(s, i), innerMax: I.max,
               outerProfile: p ? suspGet(p, o) : null, innerProfile: p ? suspGet(p, i) : null, nums: false })) : null,
@@ -805,7 +985,7 @@ function renderSuspensionBody() {
       if (!sym) { remedy.hidden = true; return; }
       remedy.hidden = false;
       remedy.replaceChildren(el("b", { text: sym.summary }), el("p", { text: sym.remedy }),
-        el("button", { type: "button", class: "susp-btn", text: `Apply: ${sym.action}`, onclick: () => suspUndoable(`Applied: ${sym.action}`, () => sym.apply(s)) }));
+        ...sym.fixes.map((x) => el("button", { type: "button", class: "susp-btn", text: `Apply: ${x.action}`, onclick: () => suspUndoable(`Applied: ${x.action}`, () => x.apply(s)) })));
     } }, el("option", { value: "", text: "What does it feel like?" }), ...symptoms.map((x, i) => el("option", { value: i, text: x.name }))),
     remedy,
   );
@@ -885,22 +1065,30 @@ function renderSuspensionBody() {
 
   // Bike: the build, and a fork or shock fitted instead of the stock one.
   const partSelect = (side) => {
-    const stock = SUSP_KIT.bike[side], list = SUSP_CAT[side === "fork" ? "forks" : "shocks"].filter((x) => x.id === stock || x.swap);
-    return el("label", {}, el("span", { class: "note", text: side === "fork" ? "Fork fitted" : "Shock fitted" }),
-      el("select", { class: "susp-select", onchange: (e) => suspPickKit(SUSP_KIT.bike.id, side === "fork" ? e.target.value : SUSP_KIT.fork.id, side === "shock" ? e.target.value : SUSP_KIT.shock.id) },
-        ...list.map((x) => el("option", { value: x.id, text: x.id === stock ? `${x.name} (stock)` : x.name, selected: SUSP_KIT[side].id === x.id }))));
+    const stock = SUSP_KIT.bike[side], list = suspPartsFor(SUSP_KIT.bike, side), makers = new Map();
+    const option = (x, text) => el("option", { value: x.id, text, selected: SUSP_KIT[side].id === x.id });
+    // The maker is the first word of every name in the catalog.
+    for (const x of list.slice(1)) { const m = x.name.split(" ")[0]; if (!makers.has(m)) makers.set(m, []); makers.get(m).push(option(x, x.name)); }
+    return el("label", {}, el("span", { class: "note", text: side === "fork" ? "Fork fitted" : `Shock fitted (this bike takes ${SUSP_KIT.bike.shock_size})` }),
+      el("select", { class: "susp-select", onchange: (e) => suspPickKit(SUSP_KIT.bike.id, side === "fork" ? e.target.value : SUSP_KIT.fork.id, side === "shock" ? e.target.value : SUSP_KIT.shock.id, side === "shock" ? SUSP_SAG.fork.stroke : undefined) },
+        option(list[0], `${list[0].name} (stock)`), ...[...makers].map(([m, opts]) => el("optgroup", { label: m }, ...opts))));
   };
-  const fitNotes = ["fork", "shock"].map((side) => SUSP_KIT[side].id !== SUSP_KIT.bike[side] ? (SUSP_KIT.bike.fit_notes || {})[SUSP_KIT[side].id] : null).filter(Boolean);
+  const fitted = (side) => SUSP_KIT[side].id !== SUSP_KIT.bike[side];
+  const travels = fitted("fork") ? suspTravels(SUSP_KIT.fork).sort((a, b) => a - b) : [];
+  const travelSelect = travels.length > 1 ? el("label", {}, el("span", { class: "note", text: "Fork travel" }),
+    el("select", { class: "susp-select", onchange: (e) => suspResize(+e.target.value) }, ...travels.map((mm) => el("option", { value: mm, text: `${mm} mm`, selected: SUSP_SAG.fork.stroke === mm })))) : null;
+  const fitNotes = [fitted("fork") && SUSP_SAG.fork.stroke > 160 ? SUSP_KIT.bike.fork_note : null, fitted("shock") ? (SUSP_KIT.bike.fit_notes || {})[SUSP_KIT.shock.id] : null,
+    fitted("fork") ? SUSP_KIT.fork.note : null, fitted("shock") ? SUSP_KIT.shock.note : null].filter(Boolean);
   const bikeCard = el("section", { class: "card" },
     el("div", { class: "susp-row" }, el("h2", { text: "Bike" }), el("span", { class: "note", text: "Each bike and each fitted part keeps its own dials and profiles." })),
     el("div", { class: "susp-two" },
       el("label", {}, el("span", { class: "note", text: "Build" }),
         el("select", { class: "susp-select", onchange: (e) => suspPickKit(e.target.value) },
           ...SUSP_CAT.bikes.map((b) => el("option", { value: b.id, text: b.status === "full" ? b.name : `${b.name} (some settings not published)`, selected: SUSP_KIT.bike.id === b.id })))),
-      el("span", {})),
+      travelSelect || el("span", {})),
     el("div", { class: "susp-two" }, partSelect("fork"), partSelect("shock")),
     SUSP_KIT.bike.missing ? el("p", { class: "note", text: SUSP_KIT.bike.missing }) : null,
-    ...fitNotes.map((t) => el("p", { class: "susp-amber", text: t })));
+    ...fitNotes.map((t) => el("p", { class: "note", text: t })));
 
   suspRoot.replaceChildren(
     el("div", { class: "susp-head" }, el("div", {}, el("p", { class: "note", style: "margin:0", text: `${SUSP_KIT.bike.name}: ${SUSP_KIT.fork.short} fork, ${SUSP_KIT.shock.short} shock. Clicks are counted out from fully closed.` })), pill),

@@ -85,20 +85,24 @@ class SetupTest {
     fun symptoms_change_the_same_dials_as_before() {
         val d = defaultSetup(kit)
         fun s(id: String) = SYMPTOMS.first { it.id == id }
+        assertEquals(listOf("shock_bottoming", "shock_short", "fork_short"), listOf("shock_bottoming", "shock_short", "fork_short").filter { !s(it).dialsFit(kit) })
         assertTrue(SYMPTOMS.all { it.fits(kit) })
         assertEquals(8, s("brake_dive").apply(kit, d).get(kit.adj("fork_lsc")!!))
         assertEquals(7, s("harsh_hands").apply(kit, d).get(kit.adj("fork_hsc")!!))
         assertEquals(4, s("bucking").apply(kit, d).get(kit.adj("shock_lsr")!!))
         assertEquals(8, s("packing_down").apply(kit, d).get(kit.adj("shock_lsr")!!))
-        assertEquals(4, s("bottoming_out").apply(kit, d).get(kit.adj("fork_hsc")!!))
+        assertEquals(4, s("fork_bottoming").apply(kit, d).get(kit.adj("fork_hsc")!!))
         s("poor_traction").apply(kit, d).let { assertEquals(7, it.get(kit.adj("shock_lsr")!!)); assertEquals(6, it.get(kit.adj("shock_lsc")!!)) }
         assertEquals(3, s("motor_squat").apply(kit, d).get(kit.adj("shock_lsc")!!))
         assertEquals(
             "Turn the fork's inner LSC knob 2 clicks clockwise (firmer). It props the front up under braking without making square-edge hits harsh.",
-            s("brake_dive").remedy(kit),
+            s("brake_dive").remedy(kit, d),
         )
         assertEquals("Fork LSC 2 clicks firmer", s("brake_dive").action(kit))
-        assertTrue(s("bottoming_out").remedy(kit).endsWith("volume spacer to the EVOL air sleeve."))
+        assertEquals("If sag is right, a larger volume spacer helps. The shock's volume spacer is not set in the app.", s("shock_bottoming").remedy(kit, d))
+        val set = d.withSpacers(kit, false, 4)
+        assertEquals("If sag is right, changing the volume spacer from 0.4 to 0.6 in³ (maximum 1 in³) helps.", s("shock_bottoming").remedy(kit, set))
+        assertEquals(6, s("shock_bottoming").applySpacers(kit, set).shockSpacers)
     }
 
     @Test
@@ -172,7 +176,7 @@ class OtherBikesTest {
     @Test
     fun symptoms_only_show_for_dials_the_bike_has() {
         val ids = SYMPTOMS.filter { it.fits(k("pl-carbon")) }.map { it.id }
-        assertEquals(listOf("bucking", "packing_down"), ids)
+        assertEquals(listOf("bucking", "packing_down", "fork_bottoming", "shock_bottoming", "fork_short", "shock_short"), ids)   // the last four by volume spacers
     }
 
     @Test
@@ -226,5 +230,91 @@ class SwapTest {
     @Test
     fun an_unknown_part_id_falls_back_to_stock() {
         assertEquals("fox36-factory-gripx2", cat.kit("pl-carbon-pro", "nope", null).fork.id)
+    }
+
+    private fun Setup.v(k: Kit, key: String) = get(k.adj(key)!!)
+
+    @Test
+    fun rockshox_starts_from_its_e_bike_values() {
+        // TrailHead's e-bike values in docs/BIKES.md, 160 mm of travel.
+        fun fork(id: String, lb: Int) = cat.kit("pl-carbon-pro", id, null, 160.0).let { k -> baseline(k, lb, "balanced", "29", null).let { listOf(it.forkPsi, it.v(k, "fork_lsr")) } }
+        assertEquals(listOf(157, 9), fork("rs-zeb-rc2-2027", 180))
+        assertEquals(listOf(80, 9), fork("rs-zeb-rc2-2026", 180))
+        assertEquals(listOf(90, 10), fork("rs-lyrik-rc2-2026", 180))
+        val k = cat.kit("pl-carbon-pro", null, "rs-superdeluxe-rc2t-2027")
+        val s = baseline(k, 180, "balanced", "29", null)
+        assertEquals(180, s.shockPsi)
+        assertEquals(listOf(2, 2), listOf(s.v(k, "shock_hsc"), s.v(k, "shock_lsc")))
+        assertTrue("${s.v(k, "shock_lsr")}", s.v(k, "shock_lsr") in 7..8)       // TrailHead: 8 of 15 clicks; the catalog counts 14
+    }
+
+    @Test
+    fun a_fitted_fork_keeps_its_travel_and_the_stock_one_has_none_saved() {
+        val k = cat.kit("pl-carbon-pro", "rs-zeb-rc2-2027", null, 150.0)
+        val o = defaultSetup(k).toJson(k)
+        assertEquals(150.0, o.getDouble("fork_travel_mm"), 0.0)
+        assertEquals(150.0, cat.kitOf(o).fork.sag.strokeMm, 0.0)
+        assertTrue(!defaultSetup(cat.kit(null)).toJson(cat.kit(null)).has("fork_travel_mm"))
+        // A setup saved before the travel was kept, and a travel the fork does not come in.
+        assertEquals(170.0, cat.kit(null, "fox38-factory-gripx2-2026").fork.sag.strokeMm, 0.0)
+        assertEquals(170.0, cat.kit(null, "fox38-factory-gripx2-2026", null, 155.0).fork.sag.strokeMm, 0.0)
+    }
+
+    @Test
+    fun a_newly_fitted_fork_gets_its_own_values_and_the_shock_keeps_its_settings() {
+        val a = cat.kit(null); val b = cat.kit(null, "rs-zeb-rc2-2027")
+        val s = refitted(a, b, defaultSetup(a).withSetting(a, "shock_lsr", 3))
+        assertEquals(baseline(b, 180, "balanced", "29", null).forkPsi, s.forkPsi)
+        assertEquals(listOf(2, 7), listOf(s.v(b, "fork_hsc"), s.v(b, "fork_lsc")))
+        assertEquals(listOf(195, 3), listOf(s.shockPsi, s.v(b, "shock_lsr")))
+        // Another bike starts from its own values and wheels.
+        val c = cat.kit("px-carbon-pro")
+        val other = refitted(a, c, defaultSetup(a))
+        assertEquals(listOf(178, "mullet"), listOf(other.shockPsi, other.wheel))
+        // Clicks past the dial's end, as saved by an earlier version, load at the end.
+        assertEquals(4, parseSetup(JSONObject("""{"fork":{"hsc":5}}"""), b).v(b, "fork_hsc"))
+    }
+
+    @Test
+    fun a_new_travel_moves_only_an_untouched_fork() {
+        val a = cat.kit(null, "rs-zeb-rc2-2027", null, 160.0); val b = cat.kit(null, "rs-zeb-rc2-2027", null, 180.0)
+        val s = baseline(a, 180, "balanced", "29", null)
+        assertEquals(baseline(b, 180, "balanced", "29", null).forkPsi, resized(a, b, s).forkPsi)
+        assertEquals(s.forkPsi + 3, resized(a, b, s.copy(forkPsi = s.forkPsi + 3)).forkPsi)
+        // 160 mm takes 4 tokens, 180 mm takes 3.
+        assertEquals(3, resized(a, b, s.withSpacers(a, true, 4)).forkSpacers)
+    }
+
+    @Test
+    fun spacers_start_unset_save_and_show_as_a_change() {
+        val k = cat.kit(null)
+        val d = defaultSetup(k)
+        assertEquals(Setup.UNSET, d.forkSpacers)
+        assertTrue(!d.toJson(k).getJSONObject("fork").has("spacers"))
+        val s = d.withSpacers(k, true, 9)
+        assertEquals(6, s.forkSpacers)
+        assertEquals(6, parseSetup(s.toJson(k), k).forkSpacers)
+        assertEquals(listOf("Fork volume spacers"), d.withSpacers(k, true, 2).changesFrom(k, s).map { it.label })
+        assertEquals(3, k.fork.spacerRow!!.stock)     // FOX's E-Bike+ count at 160 mm
+        assertEquals(6, baseline(k, 200, "park", "29", s).forkSpacers)
+    }
+
+    @Test
+    fun five_tokens_lower_the_vivids_maximum_pressure() {
+        val k = cat.kit("px-carbon", null, "rs-vivid-rc2t")
+        val s = defaultSetup(k).withPsi(k, false, 360)
+        assertEquals(360, s.shockPsi)
+        assertEquals(300, s.withSpacers(k, false, 5).shockPsi)
+    }
+
+    @Test
+    fun every_part_starts_inside_its_limits() {
+        for (b in cat.bikes) for (k in cat.forksFor(b).map { cat.kit(b.id, it.id) } + cat.shocksFor(b).map { cat.kit(b.id, null, it.id) })
+            for (w in listOf(120, 180, 260)) for (style in listOf("balanced", "plush", "enduro", "park")) {
+                val s = baseline(k, w, style, "29", null)
+                for (f in listOf(true, false)) assertTrue("${k.key} $w", s.psi(f) in k.part(f).sag.psiLo..k.part(f).maxPsi(-1))
+                for (a in k.adjs) assertTrue("${k.key} ${a.key}", s.get(a) in Setup.UNSET..(a.max ?: 99))
+                assertEquals(k.key, cat.kitOf(s.toJson(k)).key)
+            }
     }
 }

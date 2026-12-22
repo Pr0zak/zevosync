@@ -17,7 +17,7 @@ folder, Google Drive included.
 >
 > Tested only on an **Amflow PL Carbon Pro** (DJI Avinox drive unit) and
 > Android 17. Other Avinox bikes may record or report data differently. The
-> suspension page covers the six Amflow builds and a few swap forks and shocks,
+> suspension page covers the six Amflow builds and forks and shocks from FOX, Marzocchi and RockShox,
 > from the makers' published settings ([docs/BIKES.md](docs/BIKES.md)); only the
 > PL Carbon Pro's have been checked on a real bike.
 

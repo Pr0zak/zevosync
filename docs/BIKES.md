@@ -72,7 +72,11 @@ FOX publishes no manual for the FLOAT Rhythm. Its parts list shows it is built l
 
 ## Custom fork or shock
 
-Riders often fit a different fork or shock. This list only has parts whose maker publishes every setting the app needs: sag, a pressure chart or starting pressure, and a starting point for every dial. For RockShox parts, the starting pressure and rebound come from RockShox's [TrailHead](https://trailhead.rockshox.com) setup site, which works them out from the rider's weight (tables below). RockShox doesn't publish the total number of clicks on some dials; those show as "not published".
+Riders often fit a different fork or shock. The app takes its part data from [Zuspen](https://github.com/Pr0zak/zuspen), the general suspension setup app: 36 forks and 20 shocks from FOX, Marzocchi and RockShox. The picker lists the bike's own part first, then forks that come in 150–180 mm of travel, or shocks with the bike's 55 mm stroke. A setting the maker does not publish shows as "—". Every bike here is an e-bike, so the makers' e-bike pressures apply.
+
+To bring in newer data, run `python3 tools/import_zuspen_catalog.py ~/zuspen`. It rewrites `web/suspension-catalog.json`, which the app and the dashboard both read, and keeps the Amflow bikes, their stock parts' starting values and the notes on what fits.
+
+The table below is the research behind the first parts added here. For the parts in the app, Zuspen's catalog is newer. For RockShox parts, the starting pressure and rebound come from RockShox's [TrailHead](https://trailhead.rockshox.com) setup site, which works them out from the rider's weight (tables below). RockShox doesn't publish the total number of clicks on some dials; those show as "not published".
 
 | Part | Adjusters | Setup data | Manual |
 |---|---|---|---|
