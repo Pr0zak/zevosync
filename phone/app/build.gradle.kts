@@ -118,6 +118,10 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
+    // Gemini Nano on the phone, for Ask AI without an API key (ai/PhoneAi.kt).
+    // The model itself lives in the system's AICore, not in the APK.
+    implementation("com.google.mlkit:genai-prompt:1.0.0")
+
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")

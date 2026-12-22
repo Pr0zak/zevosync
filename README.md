@@ -62,7 +62,8 @@ The dashboard address and passcode shown are examples.
 - **Bike:** drive unit odometer, the suspension setup, power on and off, and
   two home-screen widgets.
 - **Suspension:** setup notes for the fork and shock, sag, profiles, and Ask AI
-  for suggested changes (with an Anthropic API key).
+  for suggested changes (with Gemini Nano on phones that have it, or Claude
+  with an Anthropic API key).
 - **Dashboard:** the web dashboard, served by the phone to a browser on the
   same Wi-Fi, behind a passcode.
 - **Backup:** a daily copy of all rides in a chosen folder, plus Export and
@@ -73,8 +74,10 @@ The dashboard address and passcode shown are examples.
   log, then uploads it as a secret gist or sends it as a file.
 
 Ride data stays on the phone and in the chosen backup folder, unless an
-integration is set up. Map tiles load from OpenStreetMap; Ask AI questions go
-to Anthropic.
+integration is set up. Map tiles load from OpenStreetMap. Ask AI questions stay
+on the phone with Gemini Nano, or go to Anthropic with an API key. With Gemini
+Nano, Google's ML Kit sends Google usage data, not the questions
+([privacy policy](docs/PRIVACY.md)).
 
 ## Install
 
@@ -139,7 +142,21 @@ when Wi-Fi drops.
 
 ## Ask AI
 
-Suspension → Ask AI. The key (platform.claude.com → API Keys) is checked with
+Suspension → Ask AI. Two AIs can answer:
+
+- **Gemini Nano**, on the phone itself: no key, no cost, and the question stays on
+  the phone. It works on phones where Android offers the model to apps: Pixel 9,
+  10 and 11 (not the Pixel 9a), and some phones from other makers
+  ([Google's list](https://developers.google.com/ml-kit/genai#prompt-device)).
+  The app offers the download if the model is not there yet.
+- **Claude**, with your own Anthropic API key, on any phone.
+
+With a key saved, Claude answers unless Gemini Nano is picked at the top of the page.
+Gemini Nano only matches the words to a list of known suspension problems; the app
+then picks the dial and the direction. Claude suggests the changes itself. Every
+suggestion is held inside the range of its dial.
+
+The Anthropic key (platform.claude.com → API Keys) is checked with
 Anthropic, kept encrypted on the phone, and never shown in full again. Each question
 is billed to it; the app allows 40 a day.
 

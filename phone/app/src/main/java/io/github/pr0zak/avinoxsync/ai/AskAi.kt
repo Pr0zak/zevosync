@@ -1,6 +1,7 @@
 package io.github.pr0zak.avinoxsync.ai
 
 import android.content.Context
+import io.github.pr0zak.avinoxsync.Prefs
 import io.github.pr0zak.avinoxsync.SecretStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -17,8 +18,10 @@ import java.time.LocalDate
 import kotlin.math.roundToInt
 
 /**
- * Ask AI on the phone.
- * The rider's setup and wish go to Claude with the adjuster ranges; the
+ * Ask AI on the phone, with Claude (the rider's own API key) or, on phones
+ * that have it, Gemini Nano without a key ([PhoneAi]).
+ *
+ * For Claude: the rider's setup and wish go to Claude with the adjuster ranges; the
  * answer comes back as structured changes, each clamped to the adjuster's
  * real range here, so a bad suggestion can never set an impossible value.
  * The API key is kept in [SecretStore]; a daily cap limits spend.
@@ -30,7 +33,27 @@ object AskAi {
     const val MODEL = "claude-opus-5-5"
     const val DAILY_LIMIT = 40
 
-    data class Status(val enabled: Boolean, val hint: String?, val usedToday: Int, val dailyLimit: Int)
+    enum class Engine { CLAUDE, PHONE }
+
+    /** [engine] answers the next question, null when neither can. [enabled]: a key is saved. */
+    data class Status(
+        val enabled: Boolean, val hint: String?, val usedToday: Int, val dailyLimit: Int,
+        val phone: PhoneAi.State = PhoneAi.State.UNSUPPORTED, val engine: Engine? = null,
+    )
+
+    /**
+     * Which AI answers: the rider's choice when it can be used, else Claude when
+     * there is a key (someone who added a key wants it), else the phone's own.
+     */
+    internal fun pick(choice: String, hasKey: Boolean, phone: PhoneAi.State): Engine? {
+        val hasPhone = phone != PhoneAi.State.UNSUPPORTED
+        return when {
+            choice == Engine.PHONE.name && hasPhone -> Engine.PHONE
+            hasKey -> Engine.CLAUDE
+            hasPhone -> Engine.PHONE
+            else -> null
+        }
+    }
     data class Change(val setting: String, val label: String, val side: String, val key: String, val from: Int?, val to: Int, val unit: String, val why: String)
     data class Answer(val summary: String, val changes: List<Change>, val notes: List<String>)
 
@@ -125,9 +148,11 @@ How to tune:
         ),
     )
 
-    fun status(context: Context): Status {
+    suspend fun status(context: Context): Status {
         val key = SecretStore(context).get(SecretStore.ANTHROPIC_KEY)
-        return Status(!key.isNullOrEmpty(), key?.takeLast(4)?.let { "…$it" }, usedToday(context), DAILY_LIMIT)
+        val phone = PhoneAi.state()
+        return Status(!key.isNullOrEmpty(), key?.takeLast(4)?.let { "…$it" }, usedToday(context), DAILY_LIMIT,
+            phone, pick(Prefs(context).aiEngine, !key.isNullOrEmpty(), phone))
     }
 
     /** Checks [key] with Anthropic, then keeps it; null removes the key. */
@@ -169,13 +194,18 @@ How to tune:
         }
     }
 
-    /** Asks Claude for changes toward [feel], given [setup] (the screen's setup JSON with sag). */
+    /** Asks the AI in use for changes toward [feel], given [setup] (the screen's setup JSON with sag). */
     suspend fun ask(context: Context, feel: String, setup: JSONObject): Answer = withContext(Dispatchers.IO) {
-        val key = SecretStore(context).get(SecretStore.ANTHROPIC_KEY)
-            ?: throw Failure("Ask AI is off: no Anthropic API key.")
+        val st = status(context)
         val wish = feel.trim()
         if (wish.isEmpty()) throw Failure("No feel entered.")
         if (wish.length > 2000) throw Failure("Longer than 2000 characters.")
+        if (st.engine == Engine.PHONE) {
+            if (st.phone != PhoneAi.State.READY) throw Failure("${PhoneAi.NAME} is not downloaded yet.")
+            return@withContext PhoneAi.ask(wish, setup, Catalog.load(context).kitOf(setup))
+        }
+        val key = SecretStore(context).get(SecretStore.ANTHROPIC_KEY)
+            ?: throw Failure("Ask AI is off: no Anthropic API key.")
         // Check and count together, so parallel questions cannot pass the cap.
         val allowed = synchronized(this@AskAi) { if (usedToday(context) >= DAILY_LIMIT) false else { countUse(context); true } }
         if (!allowed) throw Failure("Daily Ask AI limit reached ($DAILY_LIMIT).")

@@ -7,6 +7,7 @@ import io.github.pr0zak.avinoxsync.BuildConfig
 import io.github.pr0zak.avinoxsync.Prefs
 import io.github.pr0zak.avinoxsync.SecretStore
 import io.github.pr0zak.avinoxsync.ai.AskAi
+import io.github.pr0zak.avinoxsync.ai.PhoneAi
 import io.github.pr0zak.avinoxsync.store.LocalApi
 import io.github.pr0zak.avinoxsync.store.LocalStore
 import io.ktor.http.ContentType
@@ -153,8 +154,9 @@ class DashboardServer(
                 get("/api/suspension/ask") {
                     api(call) {
                         val st = AskAi.status(context)
-                        JSONObject().put("enabled", st.enabled).put("key_source", if (st.enabled) "phone" else "none")
-                            .put("key_hint", st.hint ?: JSONObject.NULL).put("model", AskAi.MODEL)
+                        JSONObject().put("enabled", st.engine != null && (st.engine != AskAi.Engine.PHONE || st.phone == PhoneAi.State.READY))
+                            .put("engine", st.engine?.name?.lowercase() ?: JSONObject.NULL).put("key_source", if (st.enabled) "phone" else "none")
+                            .put("key_hint", st.hint ?: JSONObject.NULL).put("model", if (st.engine == AskAi.Engine.PHONE) PhoneAi.NAME else AskAi.MODEL)
                             .put("used_today", st.usedToday).put("daily_limit", st.dailyLimit).put("key_read_only", true)
                     }
                 }
@@ -166,7 +168,7 @@ class DashboardServer(
                         } catch (e: AskAi.Failure) {
                             throw HttpError(502, e.message ?: "Ask AI failed.")
                         }
-                        JSONObject().put("summary", a.summary).put("model", AskAi.MODEL)
+                        JSONObject().put("summary", a.summary)
                             .put("notes", JSONArray(a.notes))
                             .put("changes", JSONArray(a.changes.map {
                                 JSONObject().put("setting", it.setting).put("label", it.label).put("side", it.side).put("key", it.key).put("from", it.from ?: JSONObject.NULL)

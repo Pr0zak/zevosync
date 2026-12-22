@@ -490,6 +490,9 @@ let suspAi = { feel: "", busy: false, answer: null, error: "", status: null };
 // The key row of the Ask AI card: which key the phone uses. The key is set in the app only.
 function suspKeyRow(ai) {
   const st = ai.status || {};
+  // The phone's own AI needs no key, and answers only while the app is on its screen.
+  if (st.engine === "phone") return el("div", { class: "susp-row susp-key" },
+    el("span", { class: "note sp", text: st.enabled ? `${st.model} on the phone answers while ZevoSync is open on its screen.` : `${st.model} is not downloaded yet. The download is in the app: Suspension → Ask AI.` }));
   return el("div", { class: "susp-row susp-key" },
     el("span", { class: "note sp", text: st.enabled ? `API key ${st.key_hint} · ${st.used_today} of ${st.daily_limit} today` : "No API key. It is set in the app: Suspension → Ask AI." }));
 }
@@ -1059,7 +1062,7 @@ function renderSuspensionBody() {
     el("div", { class: "susp-chips" }, ...SUSP_FEELS.map((f) => el("button", { type: "button", class: "susp-chip", text: f,
       onclick: () => { ai.feel = f; renderSuspensionBody(); } }))),
     ta,
-    el("div", { class: "susp-row" }, el("span", { class: "note sp", text: aiOff ? "Off until a key is added in the app." : "Uses the sag readings and current dials." }), askBtn),
+    el("div", { class: "susp-row" }, el("span", { class: "note sp", text: aiOff ? (ai.status.engine === "phone" ? "Off until the model is downloaded in the app." : "Off until a key is added in the app.") : ai.status && ai.status.engine === "phone" ? "Uses the current dials." : "Uses the sag readings and current dials." }), askBtn),
     result,
     suspKeyRow(ai));
 

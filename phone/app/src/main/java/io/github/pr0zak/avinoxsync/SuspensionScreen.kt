@@ -16,6 +16,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import io.github.pr0zak.avinoxsync.ai.AskAi
+import io.github.pr0zak.avinoxsync.ai.PhoneAi
 import io.github.pr0zak.avinoxsync.ai.mmText
 import io.github.pr0zak.avinoxsync.suspension.clicksText
 import io.github.pr0zak.avinoxsync.suspension.refitted
@@ -218,17 +220,18 @@ private fun turnWords(kit: Kit, k: String, from: Int?, to: Int): String {
     return if (d < 0) "$n $w clockwise (${a.a.inWord})" else "$n $w counter-clockwise (${a.a.outWord})"
 }
 
-/** Whether this phone has an Anthropic key for Ask AI; never the key itself. */
+/** Which AI answers, and whether this phone has an Anthropic key; never the key itself. */
 private data class AiKeyStatus(
     val enabled: Boolean, val source: String, val hint: String, val used: Int, val limit: Int,
     /** Counts saves, so a re-saved key with the same ending still closes the key field. */
     val saves: Int = 0,
+    val phone: PhoneAi.State = PhoneAi.State.UNSUPPORTED, val engine: AskAi.Engine? = null,
 )
 
 private fun io.github.pr0zak.avinoxsync.ai.AskAi.Status.toKeyStatus() =
-    AiKeyStatus(enabled, "settings", hint.orEmpty(), usedToday, dailyLimit)
+    AiKeyStatus(enabled, "settings", hint.orEmpty(), usedToday, dailyLimit, phone = phone, engine = engine)
 
-private fun fetchAiStatus(context: android.content.Context): AiKeyStatus =
+private suspend fun fetchAiStatus(context: android.content.Context): AiKeyStatus =
     io.github.pr0zak.avinoxsync.ai.AskAi.status(context).toKeyStatus()
 
 /** Save [key] (checked with Anthropic first) or, with null, remove it. */
@@ -244,7 +247,7 @@ private suspend fun saveAiKey(context: android.content.Context, key: String?): P
     null to "Something went wrong (${e.javaClass.simpleName})."
 }
 
-/** Ask Claude from this phone; returns the answer or an error message. */
+/** Ask the AI in use; returns the answer or an error message. */
 private suspend fun askAi(context: android.content.Context, feel: String, setup: JSONObject): Pair<AiAnswer?, String?> = try {
     val a = io.github.pr0zak.avinoxsync.ai.AskAi.ask(context, feel, setup)
     AiAnswer(a.summary, a.changes.map { AiChange(it.setting, it.label, it.from, it.to, it.unit, it.why) }, a.notes) to null
@@ -621,6 +624,11 @@ fun SuspensionScreen(onBack: () -> Unit) {
                                 keyError = err; keyBusy = false
                             }
                         },
+                        onEngine = { e ->
+                            Prefs(context).aiEngine = e.name
+                            scope.launch { aiKey = fetchAiStatus(context).copy(saves = aiKey?.saves ?: 0) }
+                        },
+                        onDownloaded = { scope.launch { aiKey = fetchAiStatus(context).copy(saves = aiKey?.saves ?: 0) } },
                         onFeel = { aiFeel = it },
                         onAsk = {
                             aiBusy = true; aiError = null; aiAnswer = null
@@ -1624,12 +1632,25 @@ private fun SagSheet(
 private fun AskSheet(
     kit: Kit, setup: Setup, feel: String, busy: Boolean, answer: AiAnswer?, error: String?, enabled: Boolean,
     keyStatus: AiKeyStatus?, keyBusy: Boolean, keyError: String?, onKey: (String?) -> Unit,
+    onEngine: (AskAi.Engine) -> Unit, onDownloaded: () -> Unit,
     onFeel: (String) -> Unit, onAsk: () -> Unit, onApply: (List<AiChange>) -> Unit, onClear: () -> Unit,
 ) {
     val c = Avx.c
     Column(Modifier.verticalScroll(rememberScrollState())) {
         SheetTitle("Ask AI")
-        Text("How the bike should feel. Dials, sag readings and weight are sent with it.", fontSize = 12.5.sp, color = c.ink2)
+        val onPhone = keyStatus?.engine == AskAi.Engine.PHONE
+        Text(if (onPhone) "How the bike should feel. ${PhoneAi.NAME} on this phone answers, and the question stays on the phone."
+            else "How the bike should feel. Dials, sag readings and weight are sent with it.", fontSize = 12.5.sp, color = c.ink2)
+        if (keyStatus != null && keyStatus.enabled && keyStatus.phone != PhoneAi.State.UNSUPPORTED) {
+            Spacer(Modifier.height(10.dp))
+            Segmented(listOf(AskAi.Engine.PHONE.name to PhoneAi.NAME, AskAi.Engine.CLAUDE.name to "Claude"), keyStatus.engine?.name.orEmpty()) {
+                if (!busy) onEngine(AskAi.Engine.valueOf(it))
+            }
+        }
+        if (onPhone && keyStatus?.phone != PhoneAi.State.READY) {
+            Spacer(Modifier.height(10.dp))
+            PhoneAiDownload(keyStatus?.phone == PhoneAi.State.DOWNLOADING, onDownloaded)
+        }
         Spacer(Modifier.height(10.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             AI_FEELS.forEach { f ->
@@ -1645,15 +1666,15 @@ private fun AskSheet(
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
         )
         Spacer(Modifier.height(10.dp))
-        val keyOff = keyStatus?.enabled == false
-        Button(onClick = onAsk, enabled = enabled && !keyOff && !busy && feel.isNotBlank(), modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(14.dp)) {
+        val off = keyStatus == null || keyStatus.engine == null || onPhone && keyStatus.phone != PhoneAi.State.READY
+        Button(onClick = onAsk, enabled = enabled && !off && !busy && feel.isNotBlank(), modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(14.dp)) {
             if (busy) {
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(10.dp))
                 Text("Thinking…")
             } else Text("Ask AI", fontWeight = FontWeight.SemiBold)
         }
-        if (keyOff) Text("Ask AI is off: no API key.", fontSize = 12.5.sp, color = c.ink2, modifier = Modifier.padding(top = 6.dp))
+        if (keyStatus != null && keyStatus.engine == null) Text("Ask AI is off: no API key, and this phone has no ${PhoneAi.NAME} for apps.", fontSize = 12.5.sp, color = c.ink2, modifier = Modifier.padding(top = 6.dp))
         error?.let { Text(it, fontSize = 13.sp, color = c.warn, modifier = Modifier.padding(top = 10.dp)) }
         answer?.let { a ->
             val live = a.changes.filter { setup.getSetting(kit, it.setting) != it.to }
@@ -1691,8 +1712,47 @@ private fun AskSheet(
         }
         if (enabled && keyStatus != null) {
             Spacer(Modifier.height(16.dp))
-            AiKeySection(keyStatus, keyBusy, keyError, onKey)
+            var showKey by remember { mutableStateOf(false) }
+            // With the phone's own AI in use, a key is an extra: offered, not asked for.
+            if (keyStatus.enabled || !onPhone || showKey) AiKeySection(keyStatus, keyBusy, keyError, onKey)
+            else TextButton(onClick = { showKey = true }) { Text("Use Claude with an API key") }
         }
+    }
+}
+
+/** Has Android download Gemini Nano, with its progress. */
+@Composable
+private fun PhoneAiDownload(running: Boolean, onDone: () -> Unit) {
+    val c = Avx.c
+    var busy by remember { mutableStateOf(running) }
+    var share by remember { mutableStateOf<Float?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    // Android does the download; when one is already running this follows it.
+    LaunchedEffect(busy) {
+        if (!busy) return@LaunchedEffect
+        error = null
+        try {
+            PhoneAi.download().collect { share = it }
+            // Android can end the download without saying that it failed.
+            if (PhoneAi.state() == PhoneAi.State.READY) onDone() else error = "The download did not finish."
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: com.google.mlkit.genai.common.GenAiException) {
+            error = PhoneAi.message(e)
+        } catch (e: Exception) {
+            error = "The download failed (${e.javaClass.simpleName})."
+        }
+        busy = false
+    }
+    Column(Modifier.fillMaxWidth().border(1.dp, c.line, RoundedCornerShape(14.dp)).padding(12.dp)) {
+        Text("${PhoneAi.NAME} is not on this phone yet. Android downloads it once, for all apps.", fontSize = 12.5.sp, color = c.ink2)
+        Spacer(Modifier.height(8.dp))
+        if (busy) Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.width(10.dp))
+            Text(share?.let { "Downloading, ${(it * 100).toInt()}%" } ?: "Downloading…", fontSize = 13.sp, color = c.ink)
+        } else Button(onClick = { busy = true }, shape = RoundedCornerShape(14.dp)) { Text("Download", fontWeight = FontWeight.SemiBold) }
+        error?.let { Text(it, fontSize = 13.sp, color = c.warn, modifier = Modifier.padding(top = 8.dp)) }
     }
 }
 
@@ -1753,7 +1813,7 @@ private fun AiKeySection(st: AiKeyStatus, busy: Boolean, error: String?, onKey: 
     if (confirmRemove) AlertDialog(
         onDismissRequest = { confirmRemove = false },
         title = { Text("Remove the API key?") },
-        text = { Text("Ask AI turns off until a key is added again.") },
+        text = { Text(if (st.phone == PhoneAi.State.UNSUPPORTED) "Ask AI turns off until a key is added again." else "Ask AI then uses ${PhoneAi.NAME} on this phone.") },
         confirmButton = { TextButton(onClick = { confirmRemove = false; onKey(null) }) { Text("Remove") } },
         dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("Cancel") } },
     )
