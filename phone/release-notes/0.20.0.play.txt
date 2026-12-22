@@ -1,0 +1,4 @@
+• Ask AI works without an API key on phones that offer Gemini Nano to apps, such as Pixel 9, 10 and 11 (not the 9a).
+• Questions to Gemini Nano stay on the phone. Google's ML Kit sends usage data to Google; see the privacy policy.
+• Each answer shows how the question was understood. Dials change only after Apply.
+• Claude with an API key works as before.
