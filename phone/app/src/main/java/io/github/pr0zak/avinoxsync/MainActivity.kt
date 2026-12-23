@@ -241,11 +241,10 @@ private fun AppNav(openRide: Int? = null, onOpened: () -> Unit = {}) {
                         onRide = { push("ride:$it") },
                         onSuspension = { push("suspension") },
                         onSettings = { tab = Tab.SETTINGS },
-                        onLive = { push("live") },
                     )
                 }
                 Tab.RIDES -> Box(Modifier.fillMaxSize().statusBarsPadding()) { RidesScreen(m, onRide = { push("ride:$it") }) }
-                Tab.BIKE -> Box(Modifier.fillMaxSize().statusBarsPadding()) { BikeScreen(m, onSuspension = { push("suspension") }) }
+                Tab.BIKE -> Box(Modifier.fillMaxSize().statusBarsPadding()) { BikeScreen(m, onLive = { push("live") }, onSuspension = { push("suspension") }) }
                 Tab.SETTINGS -> Box(Modifier.fillMaxSize()) { SettingsScreen() }
             }
         }

@@ -87,7 +87,6 @@ fun HomeScreen(
     onRide: (Int) -> Unit,
     onSuspension: () -> Unit,
     onSettings: () -> Unit,
-    onLive: () -> Unit,
 ) {
     val context = LocalContext.current
     PullToRefreshBox(isRefreshing = m.refreshing, onRefresh = { m.refresh() }, modifier = Modifier.fillMaxSize()) {
@@ -106,17 +105,6 @@ fun HomeScreen(
             BatteryHero(m)
             ActionRow(m, onSuspension)
             SyncLine(m)
-            if (m.reach == BikeBle.Reach.ON || (BuildConfig.DEBUG && LiveRide.demo)) {
-                Panel(Modifier.clickable(onClickLabel = "Open live ride") { onLive() }, padding = 12.dp) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Live ride", color = Avx.c.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                            Text("Speed, gear, cadence and power", color = Avx.c.ink2, fontSize = 12.sp)
-                        }
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Avx.c.ink2)
-                    }
-                }
-            }
 
             val rel = m.release
             if (Updater.isNewer(rel) && rel != null) {

@@ -52,10 +52,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
-/** Bike: odometer and identity, the suspension at a glance, and power behind a press-and-hold. */
+/** Bike: the live ride view, odometer and identity, the suspension at a glance, and power behind a press-and-hold. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BikeScreen(m: BikeModel, onSuspension: () -> Unit) {
+fun BikeScreen(m: BikeModel, onLive: () -> Unit, onSuspension: () -> Unit) {
     val c = Avx.c
     val context = LocalContext.current
     PullToRefreshBox(isRefreshing = m.refreshing, onRefresh = { m.refresh() }, modifier = Modifier.fillMaxSize()) {
@@ -69,6 +69,8 @@ fun BikeScreen(m: BikeModel, onSuspension: () -> Unit) {
                 BikeStatus(m)
             }
         }
+
+            LiveRideCard(on = m.reach == BikeBle.Reach.ON || (BuildConfig.DEBUG && LiveRide.demo), onLive)
 
             val latest = m.latest
             val last = latest?.optJSONObject("last_ride")
@@ -101,6 +103,22 @@ fun BikeScreen(m: BikeModel, onSuspension: () -> Unit) {
 
             HoldPower(m)
             Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+/** Opens the live ride view. Always listed; it opens only while the bike is on. */
+@Composable
+private fun LiveRideCard(on: Boolean, onOpen: () -> Unit) {
+    val c = Avx.c
+    Panel(Modifier.clickable(enabled = on, onClickLabel = "Open live ride", onClick = onOpen)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Live ride", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (on) c.ink else c.mute)
+                Text(if (on) "Speed, gear, battery and power" else "Available while the bike is on", fontSize = 12.sp,
+                    color = if (on) c.ink2 else c.mute)
+            }
+            if (on) Text("Open →", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.accent)
         }
     }
 }
