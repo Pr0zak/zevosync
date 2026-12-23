@@ -155,8 +155,9 @@ A 251-byte header, then about one sample per second. All little-endian.
 ### Samples
 
 Each sample is `0x02EB` (u16), the message length (u16), a protobuf message and
-2 more bytes that the length does not include. Read to the end of the file; the number of samples can differ by one from the expected
-count. A missing field means no value, not 0.
+2 more bytes that the length does not include. Read to the end of the file; the
+number of samples can differ by one from the expected count. A missing field
+means no value, not 0.
 
 | Field | Meaning | Divide by |
 |-------|---------|-----------|
