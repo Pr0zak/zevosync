@@ -1112,7 +1112,17 @@ object BikeBle {
      * Live ride values until cancelled: turns the bike's live ride data setting on, reports what
      * comes in, and puts the setting back at the end. Reconnects when the connection drops.
      */
-    suspend fun liveRide(context: Context, onState: (LiveRide.State) -> Unit) {
+    suspend fun liveRide(context: Context, report: (LiveRide.State) -> Unit) {
+        // The diagnostics log gets each change of what the view shows, and whether values came in.
+        var link: LiveRide.Link? = null
+        var had = false
+        val onState = { st: LiveRide.State ->
+            if (st.link != link || (st.motion != null) != had) {
+                AppLog.i(TAG, "Live ride: ${st.link}, ${st.motion ?: "no values"}")
+                link = st.link; had = st.motion != null
+            }
+            report(st)
+        }
         while (true) {
             val bike = bondedBike(context) ?: run { onState(LiveRide.State(LiveRide.Link.AWAY)); return }
             val session = takeSession(context, bike)
@@ -1150,7 +1160,8 @@ object BikeBle {
         var refused = 0
         var lastMotion = 0L
         var shown = 0L
-        while (!s.closed) {
+        var messages = 0
+        try { while (!s.closed) {
             if (!on) {
                 val r = try {
                     switch.turnOn()
@@ -1176,6 +1187,7 @@ object BikeBle {
                 if (f.id == 0x84) Motion.parse(f.payload)?.let {
                     val m = smooth.add(now, it)
                     lastMotion = now
+                    messages++
                     // Five redraws a second are enough to read; a shift shows at once.
                     val changed = m.gear != st.motion?.gear || m.mode != st.motion?.mode
                     if (changed || now - shown >= 200) {
@@ -1192,6 +1204,8 @@ object BikeBle {
                 onState(st)
                 on = false
             }
+        } } finally {
+            AppLog.i(TAG, "Live ride: $messages messages, last ${st.motion ?: "no values"}")
         }
         onState(LiveRide.State(LiveRide.Link.CONNECTING))
         return true
