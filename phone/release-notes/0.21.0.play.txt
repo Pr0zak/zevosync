@@ -1,4 +1,4 @@
-• Rides now show the gears used, in the app and on the dashboard, including rides already on the phone.
-• The gear has its own chart, and the map can color the route by gear.
-• The gear is shown at the selected moment, and "Time in gear" lists the moving time in each gear.
-• Fixed: on the dashboard, the values shown on the map could include the word "null".
+• Rides show the gears used, including rides already on the phone: a gear chart, a route color and the moving time in each gear.
+• Ask AI works without an API key on phones that offer Gemini Nano to apps. Google's ML Kit sends usage data to Google; see the privacy policy.
+• While the bike charges, the battery card shows the time left to the max charge.
+• "Notify when charged" alerts only at the max charge. The "Charging stopped" alert is removed.
