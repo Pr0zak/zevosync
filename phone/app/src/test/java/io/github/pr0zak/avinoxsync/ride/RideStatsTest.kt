@@ -175,6 +175,10 @@ class RideStatsTest {
     @Test fun gear_time_counts_known_gears_while_moving() {
         val gears = listOf(0, 9, 9, 12, null, 3, 10)
         val speeds = listOf(5f, 10f, 12f, 0f, 8f, 4f, null)
-        assertEquals(mapOf(3 to 1, 9 to 2), RideStats.gearSeconds(gears, speeds))
+        val secs = RideStats.gearSeconds(gears, speeds)
+        assertEquals(mapOf(3 to 1, 9 to 2), secs)
+        assertEquals(listOf(3, 9), secs.keys.toList()) // easiest first
+        assertTrue(RideStats.gearSeconds(emptyList(), emptyList()).isEmpty())
+        assertTrue(RideStats.gearSeconds(listOf(5, 6), emptyList()).isEmpty())
     }
 }

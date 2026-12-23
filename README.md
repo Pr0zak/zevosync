@@ -57,7 +57,7 @@ The dashboard address and passcode shown are examples.
 - **Home and Rides:** live status over Bluetooth (battery level, range
   estimate, assist mode, temperatures, charging) and the max charge limit, the
   newest ride, miles per week, and a ride list. Each ride has a map colored by speed,
-  assist level, heart-rate zone, elevation or battery drain, synced charts,
+  assist level, gear, heart-rate zone, elevation or battery drain, synced charts,
   assist time and battery use per stretch.
 - **Bike:** drive unit odometer, the suspension setup, power on and off, and
   two home-screen widgets.

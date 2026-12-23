@@ -43,7 +43,7 @@ const pct = (v) => (v == null ? "—" : `${Math.round(v)}%`);
 function dur(s) {
   if (s == null) return "—";
   if (s < 60) return `${Math.round(s)} s`;
-  const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); // whole minutes, as in the phone app
   return h ? `${h} h ${m} min` : `${m} min`;
 }
 function hours(s) { return s == null ? "—" : (s / 3600).toFixed(1); }
@@ -361,13 +361,18 @@ function zoneRows(secs, bounds) {
 // Gear shades, low → high, for the route, the chart and the time in gear.
 const GEAR_RAMP = { light: ["#b5e3ea", "#0b7f92", "#043a44"], dark: ["#17606b", "#35c3d6", "#d0f6fb"] };
 const gearShade = (g, lo, hi) => mixOklab(GEAR_RAMP[theme === "dark" ? "dark" : "light"], hi > lo ? (g - lo) / (hi - lo) : 0);
+// Lowest and highest known value. A loop, because spreading a very long ride into Math.min overflows the stack.
+function extent(vals) {
+  let lo = Infinity, hi = -Infinity;
+  for (const v of vals) if (v != null) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  return [lo, hi];
+}
 // Moving time per rear gear, easiest first. 0 = the bike did not know the gear yet.
 function gearRows(gears, speeds) {
   const secs = {};
   gears.forEach((g, i) => { if (g > 0 && speeds[i] > 0) secs[g] = (secs[g] || 0) + 1; });
   const used = Object.keys(secs).map(Number).sort((a, b) => a - b);
-  const known = gears.filter((g) => g > 0);
-  const lo = Math.min(...known), hi = Math.max(...known);
+  const [lo, hi] = extent(gears);
   return used.map((g) => ({
     label: `Gear ${g}`, seconds: secs[g],
     color: gearShade(g, lo, hi),
@@ -1159,7 +1164,7 @@ async function renderRide(id) {
     { key: "cad", name: "Cadence", unit: "rpm", sub: "15-s avg", series: [{ data: cadS, color: css("--ink2") }], read: (i) => fx(cadS[i]), idle: [num(r.avg_cadence), "avg pedaling"] },
     { key: "gear", name: "Gear", unit: "", bars: true, series: [{ data: gearS, color: css("--gear") }],
       skip: !has(gearS), empty: "No gear data on this ride.", read: (i) => fx(gearS[i]), idle: [mainGear, "most used"] },
-    { key: "alt", name: "Elevation", unit: elevUnit(), series: [{ data: altS, color: css("--alt"), fill: true }], read: (i) => fx(altS[i]), idle: [(() => { const a = altS.filter((v) => v != null); return a.length ? fx(Math.max(...a), 0) : "—"; })(), "highest"] },
+    { key: "alt", name: "Elevation", unit: elevUnit(), series: [{ data: altS, color: css("--alt"), fill: true }], read: (i) => fx(altS[i]), idle: [(() => { const hi = extent(altS)[1]; return hi > -Infinity ? fx(hi, 0) : "—"; })(), "highest"] },
     { key: "batt", name: "Battery", unit: "%", series: [{ data: S.battery_pct, color: css("--accent") }], read: (i) => fx(S.battery_pct[i]), idle: [r.battery_end == null ? "—" : String(r.battery_end), "at the end"] },
     { key: "drain", name: "Battery drain", unit: drainUnit, sub: "over 3% steps", series: [{ data: drainS, color: css("--drain"), fill: true }],
       skip: !has(drainS), empty: "No battery steps to measure on this ride.",
@@ -1291,7 +1296,7 @@ async function renderRide(id) {
         el("span", { class: "v", text: `${num(lo, d)} ${unit}` }),
         el("span", { class: "bar", role: "img", "aria-label": `${loWord} to ${hiWord}`, style: `background:linear-gradient(90deg, ${colors.join(",")})` }),
         el("span", { class: "v", text: `${num(hi, d)} ${unit}` }),
-        el("span", { class: "note", text: (mode === "gear" ? "Gear, easiest to hardest used on this ride; grey = not known yet" : `${loWord} → ${hiWord}, this ride's 5th–95th percentile`) +
+        el("span", { class: "note", text: (mode === "gear" ? "lowest → highest gear used on this ride; grey = no gear data" : `${loWord} → ${hiWord}, this ride's 5th–95th percentile`) +
           (mode === "drain" ? ". Measured between the 1% steps of the battery reading; grey = before the first or after the last step." : "") })),
     };
   }
@@ -1516,8 +1521,7 @@ async function renderRide(id) {
           // Gear: a solid block from zero per unbroken stretch in one gear.
           draw: def.bars ? [(u) => {
             const ctx = u.ctx, { left, top, width: bw, height: bh } = u.bbox;
-            const vals = def.series[0].data, known = vals.filter((v) => v != null);
-            const lo = Math.min(...known), hi = Math.max(...known);
+            const vals = def.series[0].data, [lo, hi] = extent(vals), shades = {};
             ctx.save();
             ctx.beginPath(); ctx.rect(left, top, bw, bh); ctx.clip();
             let i0 = 0;
@@ -1527,8 +1531,10 @@ async function renderRide(id) {
               if (v != null) {
                 const x0 = u.valToPos(xs[i0], "x", true), x1 = u.valToPos(xs[Math.min(i, vals.length - 1)], "x", true);
                 const y = u.valToPos(v, "y", true);
-                ctx.fillStyle = gearShade(v, lo, hi);
-                ctx.fillRect(x0, y, Math.max(1, x1 - x0), top + bh - y);
+                ctx.fillStyle = shades[v] ??= gearShade(v, lo, hi);
+                // A run of only the last sample would start on the right edge; keep it visible.
+                const w = Math.max(1, x1 - x0);
+                ctx.fillRect(i === vals.length ? Math.min(x0, x1 - w) : x0, y, w, top + bh - y);
               }
               i0 = i;
             }

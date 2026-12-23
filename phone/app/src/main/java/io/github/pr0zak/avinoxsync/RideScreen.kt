@@ -82,6 +82,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.pr0zak.avinoxsync.ride.Buckets
 import io.github.pr0zak.avinoxsync.ride.RideStats
 import org.json.JSONObject
 import kotlin.math.roundToInt
@@ -236,10 +237,13 @@ fun RideScreen(id: Int, onBack: () -> Unit) {
     val gearRange = remember(d) {
         val g = d.gear.filterNotNull()
         val lo = g.minOrNull() ?: 1f
-        lo to maxOf(g.maxOrNull() ?: lo, lo + 1f)
+        lo to (g.maxOrNull() ?: lo)
     }
     // One shade per gear, the same on the map, in the chart and in the time list.
-    val gearColor = { g: Float -> ramp((g - gearRange.first) / (gearRange.second - gearRange.first), c.gearRamp) }
+    val gearColor = { g: Float ->
+        val span = gearRange.second - gearRange.first
+        ramp(if (span > 0f) (g - gearRange.first) / span else 0f, c.gearRamp)
+    }
     val gearSecs = remember(d) { RideStats.gearSeconds(d.gear.map { it?.toInt() }, d.speed) }
     val perMi = r.doubleOrNull("battery_pct_per_km")?.let { Units.perDist(it) }
     val mapHero: @Composable (Modifier) -> Unit = { mod ->
@@ -640,26 +644,6 @@ private fun GearTimes(secs: Map<Int, Int>, color: (Float) -> Color) {
     }
 }
 
-/** Like [bucket], but keeps the most common value: half a gear does not exist. */
-private fun bucketMode(v: List<Float?>, n: Int): List<Float?> {
-    if (v.size <= n) return v
-    val size = v.size.toFloat() / n
-    return (0 until n).map { b ->
-        v.subList((b * size).toInt(), ((b + 1) * size).toInt().coerceAtMost(v.size)).filterNotNull()
-            .groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
-    }
-}
-
-/** Averages a series down to [n] buckets so long rides stay smooth and fast to draw. */
-private fun bucket(v: List<Float?>, n: Int): List<Float?> {
-    if (v.size <= n) return v
-    val size = v.size.toFloat() / n
-    return (0 until n).map { b ->
-        val s = v.subList((b * size).toInt(), ((b + 1) * size).toInt().coerceAtMost(v.size)).filterNotNull()
-        if (s.isEmpty()) null else s.average().toFloat()
-    }
-}
-
 /**
  * A line chart over the whole ride sharing the selected sample [sel]:
  * horizontal drags select (vertical scrolling still works), the cursor and a
@@ -677,13 +661,16 @@ private fun Chart(
 ) {
     val c = Avx.c
     val n = d.n
-    val known = (values.filterNotNull().ifEmpty { second?.filterNotNull().orEmpty() })
+    // Kept between redraws: dragging the selection redraws the chart on every touch event.
+    val known = remember(values, second) { values.filterNotNull().ifEmpty { second?.filterNotNull().orEmpty() } }
     if (known.isEmpty() || n < 2) return
     val t0 = d.t.first()
     val elapsed = { i: Int -> ((d.t.getOrNull(i) ?: t0) - t0).toInt() }
-    val a = if (bars != null) bucketMode(values, 300) else bucket(values, 300)
-    val b = second?.let { bucket(it, 300) }
-    val all = (a + (b ?: emptyList())).filterNotNull()
+    val solid = bars != null
+    val a = remember(values, solid) { if (solid) Buckets.mostUsed(values, 300) else Buckets.average(values, 300) }
+    val b = remember(second) { second?.let { Buckets.average(it, 300) } }
+    // A gear used too briefly to get its own bar still belongs on the scale.
+    val all = (a + (b ?: emptyList())).filterNotNull() + (if (solid) listOf(known.max()) else emptyList())
     val lo = if (zero) minOf(0f, all.min()) else all.min()
     val hi = all.max().let { if (it - lo < 1f) lo + 1f else it }
     val grid = c.line
@@ -744,12 +731,15 @@ private fun Chart(
                 }
                 if (bars != null) {
                     // One block per unbroken run of the same value.
-                    val w = size.width / a.size
+                    // Edges lie halfway between samples, so a bar covers the moments a tap on it selects.
+                    val edgeX = { i: Int ->
+                        ((Buckets.start(i, n, a.size) - 0.5f) / (n - 1) * size.width).coerceIn(0f, size.width)
+                    }
                     var from = 0
                     for (i in 1..a.size) {
                         if (i < a.size && a[i] == a[from]) continue
                         a[from]?.let { v ->
-                            drawRect(bars(v), Offset(from * w, yOf(v)), Size((i - from) * w + 0.5f, size.height - yOf(v)))
+                            drawRect(bars(v), Offset(edgeX(from), yOf(v)), Size(edgeX(i) - edgeX(from) + 0.5f, size.height - yOf(v)))
                         }
                         from = i
                     }
@@ -757,12 +747,14 @@ private fun Chart(
                 if (b != null) line(b, secondColor, false)
                 sel?.let { s ->
                     val x = s.toFloat() / (n - 1) * size.width
+                    // A brief peak can lie above the averaged line's scale; its dot stays inside the chart.
+                    val dotY = { v: Float -> yOf(v).coerceIn(0f, size.height) }
                     // Over solid bars the line and dot need a dark (or light) edge to stand out.
                     if (bars != null) drawLine(edge, Offset(x, 0f), Offset(x, size.height), strokeWidth = 4.dp.toPx())
                     drawLine(cursor.copy(alpha = if (bars != null) 1f else 0.6f), Offset(x, 0f), Offset(x, size.height), strokeWidth = 1.dp.toPx())
-                    if (bars != null) values.getOrNull(s)?.let { v -> drawCircle(edge, 6.5.dp.toPx(), Offset(x, yOf(v))) }
-                    values.getOrNull(s)?.let { v -> drawCircle(color, 4.5.dp.toPx(), Offset(x, yOf(v))) }
-                    second?.getOrNull(s)?.let { v -> drawCircle(secondColor, 4.5.dp.toPx(), Offset(x, yOf(v))) }
+                    if (bars != null) values.getOrNull(s)?.let { v -> drawCircle(edge, 6.5.dp.toPx(), Offset(x, dotY(v))) }
+                    values.getOrNull(s)?.let { v -> drawCircle(color, 4.5.dp.toPx(), Offset(x, dotY(v))) }
+                    second?.getOrNull(s)?.let { v -> drawCircle(secondColor, 4.5.dp.toPx(), Offset(x, dotY(v))) }
                 }
             }
             Text("${fmt(hi)} $unit".trim(), style = AvxType.mono, fontSize = 11.sp, color = label, modifier = Modifier.align(Alignment.TopEnd).then(backing))
@@ -781,7 +773,7 @@ private fun Chart(
                         if (bars == null) d.gear.getOrNull(s)?.let { append(" · gear ${it.toInt()}") }
                     }
                     val xDp = maxWidth * (s.toFloat() / (n - 1))
-                    val bw = 200.dp
+                    val bw = minOf(200.dp, maxWidth)
                     val left = (xDp - bw / 2).coerceIn(0.dp, maxWidth - bw)
                     Box(Modifier.offset(x = left).width(bw), contentAlignment = Alignment.TopCenter) {
                         Text(
