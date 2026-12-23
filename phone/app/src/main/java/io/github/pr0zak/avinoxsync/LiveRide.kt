@@ -171,8 +171,14 @@ object LiveRide {
     /** The phone is being turned: the screen is back in a moment, and stops as usual if it is not. */
     @Synchronized fun stopSoon() {
         lateStop?.cancel()
-        lateStop = scope.launch { delay(5_000); stop() }
+        lateinit var mine: Job
+        mine = scope.launch(start = CoroutineStart.LAZY) { delay(5_000); stopIfStill(mine) }
+        lateStop = mine
+        mine.start()
     }
+
+    /** [start] may have cancelled the timer at the moment it ran out. */
+    @Synchronized private fun stopIfStill(timer: Job) { if (lateStop === timer && timer.isActive) stop() }
 
     /** A minute and a half of rolling trail, repeated: climbs, shifts and a burst in Turbo. */
     private suspend fun demoRun(report: (State) -> Unit) {

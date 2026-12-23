@@ -317,8 +317,8 @@ private fun PowerGraph(m: Motion?, trace: List<PowerPoint>, modifier: Modifier, 
                 drawPath(area, Brush.verticalGradient(listOf(color.copy(alpha = 0.35f), color.copy(alpha = 0.02f))))
                 drawPath(line, color, style = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
                 if (m != null) last?.let {
-                    drawCircle(color.copy(alpha = 0.25f), 7.dp.toPx(), Offset(size.width - 4.dp.toPx(), y(it)))
-                    drawCircle(color, 3.5.dp.toPx(), Offset(size.width - 4.dp.toPx(), y(it)))
+                    drawCircle(color.copy(alpha = 0.25f), 7.dp.toPx(), Offset(minOf(x(it), size.width - 4.dp.toPx()), y(it)))
+                    drawCircle(color, 3.5.dp.toPx(), Offset(minOf(x(it), size.width - 4.dp.toPx()), y(it)))
                 }
             }
             curve(c.motor) { it.motor }
