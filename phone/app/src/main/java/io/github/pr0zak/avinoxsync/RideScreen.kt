@@ -82,6 +82,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.pr0zak.avinoxsync.ride.RideStats
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
@@ -101,6 +102,8 @@ private class RideData(r: JSONObject) {
     val rider = f("rider_power_w")
     val motor = f("motor_power_w")
     val cadence = f("cadence")
+    /** Rear gear, 1 = easiest. 0 in the file means the bike did not know it yet. */
+    val gear: List<Float?> = f("gear").map { g -> g?.takeIf { it > 0f } }
     val battery = f("battery_pct")
     /** Battery drain in % per mile, measured between the gauge's 1 % steps (ride/Drain.kt). */
     val drain = f("battery_drain_pct_per_km") { Units.perDist(it) }
@@ -140,12 +143,12 @@ private fun spread(v: List<Float?>): Pair<Float, Float> {
     return lo to if (hi - lo < 0.1f) lo + 0.1f else hi
 }
 
-private enum class MapMode(val label: String) { SPEED("Speed"), ASSIST("Assist"), HR("Heart rate zone"), ELEVATION("Elevation"), DRAIN("Battery drain") }
+private enum class MapMode(val label: String) { SPEED("Speed"), ASSIST("Assist"), HR("Heart rate zone"), ELEVATION("Elevation"), GEAR("Gear"), DRAIN("Battery drain") }
 
 /** The charts the chip row switches between. */
 private enum class Series(val label: String) {
     POWER("Power"), SPEED("Speed"), HEART("Heart rate"), ALTITUDE("Elevation"),
-    CADENCE("Cadence"), BATTERY("Battery"), DRAIN("Battery drain"), TEMP("Drive unit"),
+    CADENCE("Cadence"), GEAR("Gear"), BATTERY("Battery"), DRAIN("Battery drain"), TEMP("Drive unit"),
 }
 
 private fun zoneOf(bpm: Float?, bounds: List<Int>): Int? {
@@ -229,6 +232,13 @@ fun RideScreen(id: Int, onBack: () -> Unit) {
     val drainRange = remember(d) { spread(d.drain) }
     val speedRange = remember(d) { spread(d.speed.map { v -> v?.takeIf { it > 0f } }) }
     val altRange = remember(d) { spread(d.alt) }
+    // Lowest and highest gear used, not percentiles: every gear is a real value.
+    val gearRange = remember(d) {
+        val g = d.gear.filterNotNull()
+        val lo = g.minOrNull() ?: 1f
+        lo to maxOf(g.maxOrNull() ?: lo, lo + 1f)
+    }
+    val gearSecs = remember(d) { RideStats.gearSeconds(d.gear.map { it?.toInt() }, d.speed) }
     val perMi = r.doubleOrNull("battery_pct_per_km")?.let { Units.perDist(it) }
     val mapHero: @Composable (Modifier) -> Unit = { mod ->
         Box(mod) {
@@ -240,6 +250,7 @@ fun RideScreen(id: Int, onBack: () -> Unit) {
                         MapMode.SPEED -> d.speed.getOrNull(i)?.let { ramp((it - speedRange.first) / (speedRange.second - speedRange.first), c.speedRamp) } ?: c.assist[0]
                         MapMode.HR -> zoneOf(d.hr.getOrNull(i), bounds)?.let { zoneColors[it] } ?: c.assist[0]
                         MapMode.ELEVATION -> d.alt.getOrNull(i)?.let { ramp((it - altRange.first) / (altRange.second - altRange.first), c.altRamp) } ?: c.assist[0]
+                        MapMode.GEAR -> d.gear.getOrNull(i)?.let { ramp((it - gearRange.first) / (gearRange.second - gearRange.first), c.gearRamp) } ?: c.assist[0]
                         MapMode.DRAIN -> d.drain.getOrNull(i)?.let {
                             ramp((it - drainRange.first) / (drainRange.second - drainRange.first), c.drainRamp)
                         } ?: c.assist[0]
@@ -257,6 +268,8 @@ fun RideScreen(id: Int, onBack: () -> Unit) {
             when (mode) {
                 MapMode.SPEED -> GradientLegend("%.0f".format(speedRange.first), "%.0f %s".format(speedRange.second, Units.speedUnit), c.speedRamp, Modifier.align(Alignment.BottomEnd).padding(10.dp))
                 MapMode.ELEVATION -> if (d.alt.any { it != null }) GradientLegend("%,d".format(altRange.first.toInt()), "%,d %s".format(altRange.second.toInt(), Units.elevUnit), c.altRamp,
+                    Modifier.align(Alignment.BottomEnd).padding(10.dp))
+                MapMode.GEAR -> if (d.gear.any { it != null }) GradientLegend("Gear ${gearRange.first.toInt()}", "${gearRange.second.toInt()}", c.gearRamp,
                     Modifier.align(Alignment.BottomEnd).padding(10.dp))
                 MapMode.DRAIN -> if (d.drain.any { it != null }) GradientLegend("%.1f".format(drainRange.first), "%.1f %%/%s".format(drainRange.second, Units.distUnit), c.drainRamp,
                     Modifier.align(Alignment.BottomEnd).padding(10.dp))
@@ -297,6 +310,7 @@ fun RideScreen(id: Int, onBack: () -> Unit) {
                         Series.HEART -> d.hr.any { it != null }
                         Series.ALTITUDE -> d.alt.any { it != null }
                         Series.CADENCE -> d.cadence.any { it != null }
+                        Series.GEAR -> d.gear.any { it != null }
                         Series.BATTERY -> d.battery.any { it != null }
                         Series.DRAIN -> d.drain.any { it != null }
                         Series.TEMP -> d.temp.any { it != null }
@@ -318,6 +332,8 @@ fun RideScreen(id: Int, onBack: () -> Unit) {
                             extra = { i -> zoneOf(d.hr.getOrNull(i), bounds)?.let { "Z${it + 1}" } })
                         Series.ALTITUDE -> Chart("Elevation", Units.elevUnit, d.alt, d, sel, pick, c.alt, fill = true, zero = false)
                         Series.CADENCE -> Chart("Cadence", "rpm", d.cadence, d, sel, pick, c.ink2)
+                        Series.GEAR -> Chart("Gear", "", d.gear, d, sel, pick, c.gear, zero = false, steps = true,
+                            summary = gearSecs.maxByOrNull { it.value }?.let { "most used ${it.key}" } ?: "")
                         Series.BATTERY -> Chart("Battery", "%", d.battery, d, sel, pick, c.accent)
                         Series.DRAIN -> Chart("Battery drain", "%/${Units.distUnit}", d.drain, d, sel, pick, drainColor, fill = true, digits = 1,
                             summary = perMi?.let { "whole ride %.1f %%/%s".format(it, Units.distUnit) })
@@ -325,6 +341,7 @@ fun RideScreen(id: Int, onBack: () -> Unit) {
                     }
                 }
                 AssistRibbon(r, d)
+                GearTimes(gearSecs)
                 DrainStretches(d, drainColor) { sel = it }
                 OutlinedButton(shape = AvxButtonShape, onClick = {
                     fitNote = null
@@ -482,6 +499,7 @@ private fun Readout(d: RideData, i: Int, bounds: List<Int>, zoneColors: List<Col
                 add(Triple("Motor", { j: Int -> d.motor.getOrNull(j)?.let { "${it.toInt()} W" to c.motor } }, d.motor.any { it != null }))
                 add(Triple("Elevation", { j: Int -> d.alt.getOrNull(j)?.let { "%,d %s".format(it.toInt(), Units.elevUnit) to null } }, d.alt.any { it != null }))
                 add(Triple("Assist", { j: Int -> d.assist.getOrNull(j)?.let { AssistColors.name(it) to AssistColors.of(it) } }, d.assist.any { it != null }))
+                add(Triple("Gear", { j: Int -> d.gear.getOrNull(j)?.let { "${it.toInt()}" to null } }, d.gear.any { it != null }))
                 add(Triple("Battery", { j: Int -> d.battery.getOrNull(j)?.let { "${it.toInt()}%" to null } }, d.battery.any { it != null }))
                 add(Triple("Drain", { j: Int -> d.drain.getOrNull(j)?.let { "%.1f %%/%s".format(it, Units.distUnit) to null } }, d.drain.any { it != null }))
             }.filter { it.third }
@@ -593,6 +611,43 @@ private fun AssistRibbon(r: JSONObject, d: RideData) {
     }
 }
 
+/** Moving time in each gear, easiest first. */
+@Composable
+private fun GearTimes(secs: Map<Int, Int>) {
+    if (secs.isEmpty()) return
+    val c = Avx.c
+    val total = secs.values.sum()
+    val top = secs.values.max()
+    Panel(padding = 12.dp) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Lbl("Time in gear", Modifier.weight(1f))
+            Text("moving time", style = AvxType.mono, fontSize = 11.sp, color = c.mute)
+        }
+        Spacer(Modifier.height(6.dp))
+        secs.forEach { (g, s) ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("$g", style = AvxType.mono, color = c.ink, modifier = Modifier.width(26.dp))
+                Box(Modifier.weight(1f).height(8.dp).clip(RoundedCornerShape(4.dp)).background(c.panel2)) {
+                    Box(Modifier.fillMaxWidth(s.toFloat() / top).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(c.gear))
+                }
+                Text(if (200 * s < total) "<1%" else "%.0f%%".format(100.0 * s / total), style = AvxType.mono, color = c.ink2,
+                    modifier = Modifier.width(48.dp), textAlign = TextAlign.End)
+                Text(if (s < 60) "$s s" else Units.duration(s), style = AvxType.mono, color = c.ink2, modifier = Modifier.width(84.dp), textAlign = TextAlign.End)
+            }
+        }
+    }
+}
+
+/** Like [bucket], but keeps the most common value: half a gear does not exist. */
+private fun bucketMode(v: List<Float?>, n: Int): List<Float?> {
+    if (v.size <= n) return v
+    val size = v.size.toFloat() / n
+    return (0 until n).map { b ->
+        v.subList((b * size).toInt(), ((b + 1) * size).toInt().coerceAtMost(v.size)).filterNotNull()
+            .groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+    }
+}
+
 /** Averages a series down to [n] buckets so long rides stay smooth and fast to draw. */
 private fun bucket(v: List<Float?>, n: Int): List<Float?> {
     if (v.size <= n) return v
@@ -614,7 +669,7 @@ private fun Chart(
     fill: Boolean = false, zero: Boolean = true, digits: Int = 0,
     second: List<Float?>? = null, secondColor: Color = Color.Unspecified,
     legend: List<Pair<String, Color>> = emptyList(), extra: (Int) -> String? = { null },
-    summary: String? = null,
+    summary: String? = null, steps: Boolean = false,
 ) {
     val c = Avx.c
     val n = d.n
@@ -622,7 +677,7 @@ private fun Chart(
     if (known.isEmpty() || n < 2) return
     val t0 = d.t.first()
     val elapsed = { i: Int -> ((d.t.getOrNull(i) ?: t0) - t0).toInt() }
-    val a = bucket(values, 300)
+    val a = if (steps) bucketMode(values, 300) else bucket(values, 300)
     val b = second?.let { bucket(it, 300) }
     val all = (a + (b ?: emptyList())).filterNotNull()
     val lo = if (zero) minOf(0f, all.min()) else all.min()
@@ -663,6 +718,7 @@ private fun Chart(
                     val fillPath = Path()
                     var runStart = -1f
                     var lastX = 0f
+                    var lastY = 0f
                     fun closeRun() {
                         if (runStart < 0f) return
                         fillPath.lineTo(lastX, size.height); fillPath.lineTo(runStart, size.height); fillPath.close()
@@ -673,8 +729,12 @@ private fun Chart(
                         val x = i * dx
                         val y = yOf(v)
                         if (runStart < 0f) { stroke.moveTo(x, y); fillPath.moveTo(x, y); runStart = x }
-                        else { stroke.lineTo(x, y); fillPath.lineTo(x, y) }
+                        else {
+                            if (steps) { stroke.lineTo(x, lastY); fillPath.lineTo(x, lastY) }
+                            stroke.lineTo(x, y); fillPath.lineTo(x, y)
+                        }
                         lastX = x
+                        lastY = y
                     }
                     closeRun()
                     if (area) drawPath(fillPath, col.copy(alpha = 0.18f))
@@ -689,7 +749,7 @@ private fun Chart(
                     second?.getOrNull(s)?.let { v -> drawCircle(secondColor, 4.5.dp.toPx(), Offset(x, yOf(v))) }
                 }
             }
-            Text("${fmt(hi)} $unit", style = AvxType.mono, fontSize = 11.sp, color = label, modifier = Modifier.align(Alignment.TopEnd))
+            Text("${fmt(hi)} $unit".trim(), style = AvxType.mono, fontSize = 11.sp, color = label, modifier = Modifier.align(Alignment.TopEnd))
             Text(fmt(lo), style = AvxType.mono, fontSize = 11.sp, color = label, modifier = Modifier.align(Alignment.BottomEnd))
             // Value bubble at the cursor.
             sel?.let { s ->
@@ -697,14 +757,15 @@ private fun Chart(
                 val v2 = second?.getOrNull(s)
                 if (v != null || v2 != null) {
                     val text = buildString {
-                        if (v != null) append("${fmt(v)} $unit")
+                        if (v != null) append(if (steps) "$title ${fmt(v)}" else "${fmt(v)} $unit")
                         if (v2 != null) append(if (isEmpty()) "rider ${fmt(v2)} $unit" else " · rider ${fmt(v2)}")
                         extra(s)?.let { append(" · $it") }
                         append("\n${hmm(elapsed(s))}")
                         d.dist.getOrNull(s)?.let { append(" · %.1f %s".format(it, Units.distUnit)) }
+                        if (!steps) d.gear.getOrNull(s)?.let { append(" · gear ${it.toInt()}") }
                     }
                     val xDp = maxWidth * (s.toFloat() / (n - 1))
-                    val bw = 150.dp
+                    val bw = 200.dp
                     val left = (xDp - bw / 2).coerceIn(0.dp, maxWidth - bw)
                     Box(Modifier.offset(x = left).width(bw), contentAlignment = Alignment.TopCenter) {
                         Text(

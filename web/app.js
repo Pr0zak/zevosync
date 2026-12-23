@@ -358,6 +358,17 @@ function zoneRows(secs, bounds) {
     seconds: secs[i] || 0,
   }));
 }
+// Moving time per rear gear, easiest first. 0 = the bike did not know the gear yet.
+function gearRows(gears, speeds) {
+  const secs = {};
+  gears.forEach((g, i) => { if (g > 0 && speeds[i] > 0) secs[g] = (secs[g] || 0) + 1; });
+  const used = Object.keys(secs).map(Number).sort((a, b) => a - b);
+  const top = used.at(-1);
+  return used.map((g) => ({
+    label: `Gear ${g}`, seconds: secs[g],
+    color: `color-mix(in oklab, var(--gear) ${Math.round(20 + 80 * g / top)}%, var(--panel))`,
+  }));
+}
 function zonesOf(hr, bounds) {
   const out = [0, 0, 0, 0, 0];
   for (const h of hr) {
@@ -1102,7 +1113,7 @@ async function renderRide(id) {
   // Map column: the map with a readout of the cursor moment, then the route colour modes.
   const mapBox = el("div", { id: "map", role: "img", "aria-label": "Ride route map" });
   const readout = el("div", { class: "readout", "aria-live": "off" });
-  const routeModes = [["plain", "Plain"], ["speed", "Speed"], ["hr", "Heart rate"], ["rider", "Rider power"], ["motor", "Motor"], ["assist", "Assist"], ["drain", "Battery drain"]];
+  const routeModes = [["plain", "Plain"], ["speed", "Speed"], ["hr", "Heart rate"], ["rider", "Rider power"], ["motor", "Motor"], ["assist", "Assist"], ["gear", "Gear"], ["drain", "Battery drain"]];
   let routeMode = store.get("avinox-route", "plain");
   if (!routeModes.some(([k]) => k === routeMode)) routeMode = "plain";
   const routeLegend = el("div");
@@ -1124,6 +1135,9 @@ async function renderRide(id) {
   const speedS = smooth(S.speed_kmh.map(conv.speed));
   const riderS = smooth(S.rider_power_w, 30), motorS = smooth(S.motor_power_w, 30);
   const cadS = smooth(S.cadence);
+  const gearS = (S.gear || []).map((g) => (g > 0 ? g : null));
+  const gears = gearRows(gearS, S.speed_kmh);
+  const mainGear = gears.length ? gears.reduce((a, b) => (b.seconds > a.seconds ? b : a)).label.slice(5) : "—";
   const altS = S.altitude_m.map(conv.elev);
   const tempS = S.temperature_c.map(conv.temp);
   const fx = (v, d = 0) => (v == null ? "—" : num(v, d));
@@ -1139,6 +1153,8 @@ async function renderRide(id) {
     { key: "hr", name: "Heart rate", unit: "bpm", zones: true, series: [{ data: S.heart_rate, color: css("--hr") }],
       skip: !has(S.heart_rate), empty: "No heart-rate data on this ride.", read: (i) => fx(S.heart_rate[i]), idle: [num(r.avg_heart_rate), "avg"] },
     { key: "cad", name: "Cadence", unit: "rpm", sub: "15-s avg", series: [{ data: cadS, color: css("--ink2") }], read: (i) => fx(cadS[i]), idle: [num(r.avg_cadence), "avg pedaling"] },
+    { key: "gear", name: "Gear", unit: "", series: [{ data: gearS, color: css("--gear"), stepped: true }],
+      skip: !has(gearS), empty: "No gear data on this ride.", read: (i) => fx(gearS[i]), idle: [mainGear, "most used"] },
     { key: "alt", name: "Elevation", unit: elevUnit(), series: [{ data: altS, color: css("--alt"), fill: true }], read: (i) => fx(altS[i]), idle: [(() => { const a = altS.filter((v) => v != null); return a.length ? fx(Math.max(...a), 0) : "—"; })(), "highest"] },
     { key: "batt", name: "Battery", unit: "%", series: [{ data: S.battery_pct, color: css("--accent") }], read: (i) => fx(S.battery_pct[i]), idle: [r.battery_end == null ? "—" : String(r.battery_end), "at the end"] },
     { key: "drain", name: "Battery drain", unit: drainUnit, sub: "over 3% steps", series: [{ data: drainS, color: css("--drain"), fill: true }],
@@ -1167,6 +1183,10 @@ async function renderRide(id) {
       shareBlock(zoneRows(zonesOf(S.heart_rate, zones.bounds), zones.bounds), { aria: "Time in heart-rate zones", emptyText: "No heart-rate data." })));
   }
   bottom.append(panel("Assist level", "share of moving time", assistBlock(r.assist_seconds, "No moving time on this ride.")));
+  if (gears.length) {
+    bottom.append(panel("Time in gear", "share of moving time",
+      shareBlock(gears, { aria: "Moving time by gear", emptyText: "No gear data.", timeWord: "moving" })));
+  }
   bottom.append(drainPanel());
   view.replaceChildren(strip, strip2, el("div", { class: "rgrid" }, mapCol, stack),
     el("p", { class: "note", style: "margin:8px 0 0", text: "Move the pointer over the charts: every row reads out the same moment and the dot follows on the map. Drag across a chart to zoom, double-click to reset." }),
@@ -1218,6 +1238,7 @@ async function renderRide(id) {
       rider: ["#b7d3f6", "#2a6fd6", "#0d366b"],
       motor: ["#f8cdb7", "#e0621f", "#8a3210"],
       drain: ["#f3e3a2", "#c49a00", "#5e4400"],
+      gear: ["#b5e3ea", "#0b7f92", "#043a44"],
     },
     dark: {
       speed: ["#1f5f49", "#4fd6a0", "#d6f7e9"],
@@ -1225,6 +1246,7 @@ async function renderRide(id) {
       rider: ["#2a5fa8", "#7cb8ff", "#dbeaff"],
       motor: ["#a8481c", "#ff8a3d", "#ffd9c0"],
       drain: ["#6b5714", "#e9c84a", "#fff3c4"],
+      gear: ["#17606b", "#35c3d6", "#d0f6fb"],
     },
   };
   const STEPS = 32; // quantized so neighbours of one shade merge into one line
@@ -1244,13 +1266,16 @@ async function renderRide(id) {
       hr: [S.heart_rate, "bpm", "lower", "higher", 0],
       rider: [riderS, "W", "less", "more", 0],
       motor: [motorS, "W", "less", "more", 0],
+      gear: [gearS, "", "easier", "harder", 0],
       drain: [drainS, drainUnit, "lower", "higher", 1],
     }[mode];
     if (!src || !has(src[0])) return null;
     const [values, unit, loWord, hiWord, d] = src;
     // Speed and power: moving samples only; heart rate: every reading.
     const live = values.filter((v) => v != null && (mode === "hr" || v > 0)).sort((x, y) => x - y);
-    const lo = live[Math.floor(live.length * 0.05)], hi = live[Math.min(live.length - 1, Math.floor(live.length * 0.95))];
+    // Gears are real steps, so their scale runs from the lowest to the highest one used.
+    const cut = mode === "gear" ? 0 : 0.05;
+    const lo = live[Math.floor(live.length * cut)], hi = live[Math.min(live.length - 1, Math.floor(live.length * (1 - cut)))];
     const span = Math.max(hi - lo, 1e-6);
     const stops = RAMPS[theme === "dark" ? "dark" : "light"][mode];
     const colors = Array.from({ length: STEPS }, (_, i) => mixOklab(stops, i / (STEPS - 1)));
@@ -1262,7 +1287,7 @@ async function renderRide(id) {
         el("span", { class: "v", text: `${num(lo, d)} ${unit}` }),
         el("span", { class: "bar", role: "img", "aria-label": `${loWord} to ${hiWord}`, style: `background:linear-gradient(90deg, ${colors.join(",")})` }),
         el("span", { class: "v", text: `${num(hi, d)} ${unit}` }),
-        el("span", { class: "note", text: `${loWord} → ${hiWord}, this ride's 5th–95th percentile` +
+        el("span", { class: "note", text: (mode === "gear" ? "Gear, easiest to hardest used on this ride; grey = not known yet" : `${loWord} → ${hiWord}, this ride's 5th–95th percentile`) +
           (mode === "drain" ? ". Measured between the 1% steps of the battery reading; grey = before the first or after the last step." : "") })),
     };
   }
@@ -1387,16 +1412,17 @@ async function renderRide(id) {
       if (marker && map && map.hasLayer(marker)) marker.remove();
       return;
     }
-    readout.replaceChildren(
+    readout.replaceChildren(...[
       chip("", minFmt(mins[i])),
       chip("", `${num(distAxis[i], 2)} ${distUnit()}`),
       chip("", `${fx(speedS[i], 1)} ${speedUnit()}`),
       chip("Rider", fx(riderS[i]), "var(--you)"),
       chip("Motor", fx(motorS[i]), "var(--motor)"),
+      gearS[i] != null ? chip("Gear", fx(gearS[i])) : null,
       has(S.heart_rate) ? chip("Heart rate", fx(S.heart_rate[i])) : null,
       chip("Alt", `${fx(altS[i])} ${elevUnit()}`),
       drainS[i] != null ? chip("Battery drain", `${fx(drainS[i], 1)} ${drainUnit}`, "var(--drain)") : null,
-    );
+    ].filter(Boolean));
     if (marker && S.lat[i] != null && S.lon[i] != null) {
       marker.setLatLng([S.lat[i], S.lon[i]]);
       if (!map.hasLayer(marker)) marker.addTo(map);
@@ -1479,6 +1505,7 @@ async function renderRide(id) {
           stroke: s.color, width: 1.6, spanGaps: false,
           fill: s.fill ? `${s.color}22` : undefined,
           points: { show: false },
+          ...(s.stepped ? { paths: uPlot.paths.stepped({ align: 1 }) } : {}),
         }))],
         hooks: {
           ...base.hooks,

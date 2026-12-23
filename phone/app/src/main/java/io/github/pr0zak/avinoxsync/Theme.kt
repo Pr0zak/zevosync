@@ -44,6 +44,8 @@ data class AvxColors(
     val drain: Color, val drainRamp: List<Color>,
     /** Route ramps, low → high, the web dashboard's speed ramp and a neutral elevation ramp. */
     val speedRamp: List<Color>, val altRamp: List<Color>,
+    /** Rear gear, low → high. */
+    val gear: Color, val gearRamp: List<Color>,
 )
 
 val DarkTokens = AvxColors(
@@ -59,6 +61,7 @@ val DarkTokens = AvxColors(
     drain = Color(0xFFE9C84A), drainRamp = listOf(Color(0xFF6B5714), Color(0xFFE9C84A), Color(0xFFFFF3C4)),
     speedRamp = listOf(Color(0xFF1F5F49), Color(0xFF4FD6A0), Color(0xFFD6F7E9)),
     altRamp = listOf(Color(0xFF3A4541), Color(0xFF8F9D97), Color(0xFFE3EBE7)),
+    gear = Color(0xFF35C3D6), gearRamp = listOf(Color(0xFF17606B), Color(0xFF35C3D6), Color(0xFFD0F6FB)),
 )
 
 val LightTokens = AvxColors(
@@ -74,6 +77,7 @@ val LightTokens = AvxColors(
     drain = Color(0xFF9A7B00), drainRamp = listOf(Color(0xFFF3E3A2), Color(0xFFC49A00), Color(0xFF5E4400)),
     speedRamp = listOf(Color(0xFFB9E6D4), Color(0xFF0E8A5F), Color(0xFF053D29)),
     altRamp = listOf(Color(0xFFD3DBD7), Color(0xFF6F7C77), Color(0xFF2B3431)),
+    gear = Color(0xFF0B7F92), gearRamp = listOf(Color(0xFFB5E3EA), Color(0xFF0B7F92), Color(0xFF043A44)),
 )
 
 val LocalAvx = staticCompositionLocalOf { DarkTokens }

@@ -171,4 +171,10 @@ class RideStatsTest {
         assertThrows(IllegalArgumentException::class.java) { RideStats.iso(RideParser.MAX_TIMESTAMP + 1) }
         assertEquals("9999-12-31T23:59:59+00:00", RideStats.iso(RideParser.MAX_TIMESTAMP))
     }
+
+    @Test fun gear_time_counts_known_gears_while_moving() {
+        val gears = listOf(0, 9, 9, 12, null, 3, 10)
+        val speeds = listOf(5f, 10f, 12f, 0f, 8f, 4f, null)
+        assertEquals(mapOf(3 to 1, 9 to 2), RideStats.gearSeconds(gears, speeds))
+    }
 }

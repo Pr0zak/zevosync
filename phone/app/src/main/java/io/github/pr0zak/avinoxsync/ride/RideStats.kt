@@ -66,6 +66,18 @@ object RideStats {
         )
     }
 
+    /**
+     * Seconds (samples, about one a second) in each gear while moving, by gear number. 0 is what
+     * the bike records before it knows the gear, so it is not counted.
+     */
+    fun gearSeconds(gears: List<Int?>, speeds: List<Float?>): Map<Int, Int> {
+        val out = java.util.TreeMap<Int, Int>()
+        gears.forEachIndexed { i, g ->
+            if (g != null && g > 0 && (speeds.getOrNull(i) ?: 0f) > 0f) out[g] = (out[g] ?: 0) + 1
+        }
+        return out
+    }
+
     /** At most one sample per [strideS] seconds (by timestamp); 1 keeps every sample. */
     fun thin(r: Ride, strideS: Int): List<Sample> {
         if (strideS <= 1) return r.samples
