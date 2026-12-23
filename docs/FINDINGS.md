@@ -20,8 +20,9 @@ with or endorsed by DJI or Avinox.
 | Heart rate, rider energy | not found | yes |
 
 - "Live" is what the bike sends to ZevoSync about once a second without being
-  asked, except `57/84`, which is off until a setting turns it on. ZevoSync does
-  not turn it on yet. "Not found" means no live message is known to contain it.
+  asked, except `57/84`, which is off until a setting turns it on. ZevoSync turns
+  it on while its Live ride screen is open. "Not found" means no live message is
+  known to contain it.
 - The bike does not report a charger that is connected but not charging.
 - The bike records each ride itself. The file can be downloaded once the ride
   has ended.

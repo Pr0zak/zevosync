@@ -1,0 +1,5 @@
+• New Live ride screen on the Bike tab: speed, gear, assist mode, battery, cadence, power and torque from the bike while riding.
+• Rides show the gears used: a gear chart, a route color and the moving time in each gear.
+• Ask AI works without an API key on phones that offer Gemini Nano to apps. Google's ML Kit sends usage data to Google; see the privacy policy.
+• The battery card shows the time left to the max charge.
+• "Notify when charged" alerts only at the max charge.
