@@ -358,15 +358,19 @@ function zoneRows(secs, bounds) {
     seconds: secs[i] || 0,
   }));
 }
+// Gear shades, low → high, for the route, the chart and the time in gear.
+const GEAR_RAMP = { light: ["#b5e3ea", "#0b7f92", "#043a44"], dark: ["#17606b", "#35c3d6", "#d0f6fb"] };
+const gearShade = (g, lo, hi) => mixOklab(GEAR_RAMP[theme === "dark" ? "dark" : "light"], hi > lo ? (g - lo) / (hi - lo) : 0);
 // Moving time per rear gear, easiest first. 0 = the bike did not know the gear yet.
 function gearRows(gears, speeds) {
   const secs = {};
   gears.forEach((g, i) => { if (g > 0 && speeds[i] > 0) secs[g] = (secs[g] || 0) + 1; });
   const used = Object.keys(secs).map(Number).sort((a, b) => a - b);
-  const top = used.at(-1);
+  const known = gears.filter((g) => g > 0);
+  const lo = Math.min(...known), hi = Math.max(...known);
   return used.map((g) => ({
     label: `Gear ${g}`, seconds: secs[g],
-    color: `color-mix(in oklab, var(--gear) ${Math.round(20 + 80 * g / top)}%, var(--panel))`,
+    color: gearShade(g, lo, hi),
   }));
 }
 function zonesOf(hr, bounds) {
@@ -1153,7 +1157,7 @@ async function renderRide(id) {
     { key: "hr", name: "Heart rate", unit: "bpm", zones: true, series: [{ data: S.heart_rate, color: css("--hr") }],
       skip: !has(S.heart_rate), empty: "No heart-rate data on this ride.", read: (i) => fx(S.heart_rate[i]), idle: [num(r.avg_heart_rate), "avg"] },
     { key: "cad", name: "Cadence", unit: "rpm", sub: "15-s avg", series: [{ data: cadS, color: css("--ink2") }], read: (i) => fx(cadS[i]), idle: [num(r.avg_cadence), "avg pedaling"] },
-    { key: "gear", name: "Gear", unit: "", series: [{ data: gearS, color: css("--gear"), stepped: true }],
+    { key: "gear", name: "Gear", unit: "", bars: true, series: [{ data: gearS, color: css("--gear") }],
       skip: !has(gearS), empty: "No gear data on this ride.", read: (i) => fx(gearS[i]), idle: [mainGear, "most used"] },
     { key: "alt", name: "Elevation", unit: elevUnit(), series: [{ data: altS, color: css("--alt"), fill: true }], read: (i) => fx(altS[i]), idle: [(() => { const a = altS.filter((v) => v != null); return a.length ? fx(Math.max(...a), 0) : "—"; })(), "highest"] },
     { key: "batt", name: "Battery", unit: "%", series: [{ data: S.battery_pct, color: css("--accent") }], read: (i) => fx(S.battery_pct[i]), idle: [r.battery_end == null ? "—" : String(r.battery_end), "at the end"] },
@@ -1238,7 +1242,7 @@ async function renderRide(id) {
       rider: ["#b7d3f6", "#2a6fd6", "#0d366b"],
       motor: ["#f8cdb7", "#e0621f", "#8a3210"],
       drain: ["#f3e3a2", "#c49a00", "#5e4400"],
-      gear: ["#b5e3ea", "#0b7f92", "#043a44"],
+      gear: GEAR_RAMP.light,
     },
     dark: {
       speed: ["#1f5f49", "#4fd6a0", "#d6f7e9"],
@@ -1246,7 +1250,7 @@ async function renderRide(id) {
       rider: ["#2a5fa8", "#7cb8ff", "#dbeaff"],
       motor: ["#a8481c", "#ff8a3d", "#ffd9c0"],
       drain: ["#6b5714", "#e9c84a", "#fff3c4"],
-      gear: ["#17606b", "#35c3d6", "#d0f6fb"],
+      gear: GEAR_RAMP.dark,
     },
   };
   const STEPS = 32; // quantized so neighbours of one shade merge into one line
@@ -1496,7 +1500,7 @@ async function renderRide(id) {
       opts = {
         ...base,
         height: 74 + (isLast ? 22 : 0),
-        scales: { x: { time: false } },
+        scales: { x: { time: false }, ...(def.bars ? { y: { range: (u, lo, hi) => [0, hi || 1] } } : {}) },
         axes: [xAxis, {
           stroke: css("--mute"), font: axisFont, size: Y_AXIS, gap: 4, space: 22,
           grid: { stroke: css("--line"), width: 1 }, ticks: { show: false },
@@ -1505,10 +1509,31 @@ async function renderRide(id) {
           stroke: s.color, width: 1.6, spanGaps: false,
           fill: s.fill ? `${s.color}22` : undefined,
           points: { show: false },
-          ...(s.stepped ? { paths: uPlot.paths.stepped({ align: 1 }) } : {}),
+          ...(def.bars ? { paths: () => null } : {}),
         }))],
         hooks: {
           ...base.hooks,
+          // Gear: a solid block from zero per unbroken stretch in one gear.
+          draw: def.bars ? [(u) => {
+            const ctx = u.ctx, { left, top, width: bw, height: bh } = u.bbox;
+            const vals = def.series[0].data, known = vals.filter((v) => v != null);
+            const lo = Math.min(...known), hi = Math.max(...known);
+            ctx.save();
+            ctx.beginPath(); ctx.rect(left, top, bw, bh); ctx.clip();
+            let i0 = 0;
+            for (let i = 1; i <= vals.length; i++) {
+              if (i < vals.length && vals[i] === vals[i0]) continue;
+              const v = vals[i0];
+              if (v != null) {
+                const x0 = u.valToPos(xs[i0], "x", true), x1 = u.valToPos(xs[Math.min(i, vals.length - 1)], "x", true);
+                const y = u.valToPos(v, "y", true);
+                ctx.fillStyle = gearShade(v, lo, hi);
+                ctx.fillRect(x0, y, Math.max(1, x1 - x0), top + bh - y);
+              }
+              i0 = i;
+            }
+            ctx.restore();
+          }] : [],
           // Faint zone bands behind the heart-rate line.
           drawClear: def.zones && zones && zones.hr_max ? [(u) => {
             const ctx = u.ctx, b = [0, ...zones.bounds, 400];
