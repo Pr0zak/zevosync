@@ -14,14 +14,16 @@ with or endorsed by DJI or Avinox.
 | Temperature | yes (drive unit and battery) | yes |
 | Charging, and time left to the max charge | yes | no |
 | Ride being recorded | yes | no |
-| HR assist on/off | yes | no |
-| Speed, cadence, gear | no | yes |
-| Rider and motor power, torque | no | yes |
-| Distance, altitude, gradient, odometer | no | yes |
-| Heart rate, rider energy | no | yes |
+| Speed, cadence, gear | not found | yes |
+| Rider and motor power, torque | not found | yes |
+| Distance, altitude, gradient, odometer | not found | yes |
+| Heart rate, rider energy | not found | yes |
 
-- "Live" is what the bike sends to ZevoSync about once a second. Whether Avinox
-  Ride can get more is not known.
+- "Live" is what the bike sends to ZevoSync about once a second without being
+  asked. "Not found" means it is not in those messages.
+- Avinox Ride also asks the bike for data all the time (`57/81`, `57/07`,
+  `57/90`). ZevoSync does not send most of these requests. Whether the answers
+  contain live ride data is not known.
 - The bike does not report a charger that is connected but not charging.
 - The bike records each ride itself. The file can be downloaded once the ride
   has ended.
@@ -63,7 +65,6 @@ Messages are written below as `set/id`, so `57/09` is set `0x57`, id `0x09`.
 | 1 | charging: 0 no, 1 yes |
 | 2–9 | longitude (f64), −361 when there is no GPS fix |
 | 10–17 | latitude (f64), −361 when there is no GPS fix |
-| 14, bit 0 | HR assist: 0 off, 1 on |
 | 47–50 | drive unit temperature, °C (f32) |
 | 51–54 | battery temperature, °C (f32) |
 | 57 | assist mode: 0 Off, 1 Eco, 2 Trail, 3 Turbo, 4 Auto, 5 Boost |
@@ -75,7 +76,7 @@ Messages are written below as `set/id`, so `57/09` is set `0x57`, id `0x09`.
 | Message | Meaning |
 |---------|---------|
 | `57/0b` | charging data: all 0 when not charging, byte 6 is 1 while charging. Other bytes unknown |
-| `57/23` | sent when something changes; byte 4 follows HR assist |
+| `57/23` | sent when something changes; byte 4 switches between 0 and 1, meaning unknown |
 | `57/01` | sent once a second by the Bluetooth part, also while the bike is off |
 | `21/06` | counter, once a second |
 
@@ -180,7 +181,11 @@ answer after waking, and to go silent after power off.
 | `57/09` byte 60 | usually 0; 1 or 2 for a short time after power on or the end of a recording |
 | `57/09` byte 61 | why it changes from 1 to 3 during a ride |
 | `57/0b` bytes 1–3 | bytes 1–2 fall during charging |
-| `57/90`, most of `57/07` | settings read when connecting |
+| `57/81 [13]` | Avinox Ride asks for it about once a second; the answer was four zero bytes with the bike standing still |
+| `57/07 [32]` | Avinox Ride asks for it repeatedly; contains a number that changes slowly |
+| `57/90`, rest of `57/07` | Avinox Ride asks for most of these repeatedly; the answers look like settings |
+| `57/23` byte 4 | possibly HR assist, not confirmed |
+| `FFF3` | second notify characteristic; neither app turns it on |
 | `00/4f`, `00/01` | `00/01` contains version text |
 
 ## 7. Other ways to get the data
