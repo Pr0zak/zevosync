@@ -53,6 +53,17 @@ class Prefs(context: Context) {
         get() = sp.getString("backup_fingerprint", "") ?: ""
         set(v) = sp.edit().putString("backup_fingerprint", v).apply()
 
+    /**
+     * The bike's own live ride data setting (0 or 1) while the app has it switched on; null when
+     * there is nothing to put back.
+     */
+    val liveDataOwnValue: Int?
+        get() = if (sp.contains("live_data_own_value")) sp.getInt("live_data_own_value", 0) else null
+
+    /** Written at once, not in the background: it has to be stored before the bike is changed. */
+    fun storeLiveDataOwnValue(v: Int?): Boolean = sp.edit()
+        .apply { if (v == null) remove("live_data_own_value") else putInt("live_data_own_value", v) }.commit()
+
     /** Download rides straight from the bike over Bluetooth during syncs (default on). */
     var bikeDownloads: Boolean
         get() = sp.getBoolean("bike_downloads", true)

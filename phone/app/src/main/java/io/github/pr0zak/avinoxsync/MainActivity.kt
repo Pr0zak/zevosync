@@ -137,6 +137,10 @@ class MainActivity : ComponentActivity() {
         if (BuildConfig.DEBUG && intent?.hasExtra("demoPlugged") == true) {
             DemoFlags.plugged = intent.getBooleanExtra("demoPlugged", false)
         }
+        // `--ez demoLive true`: the live ride view with made-up values.
+        if (BuildConfig.DEBUG && intent?.hasExtra("demoLive") == true) {
+            LiveRide.demo = intent.getBooleanExtra("demoLive", false)
+        }
         // `--ei bledownload N` downloads the N newest rides (stage 2 test).
         val n = intent?.getIntExtra("bledownload", 0) ?: 0
         if (BuildConfig.DEBUG && n > 0) {
@@ -159,7 +163,8 @@ private enum class Tab(val label: String, val on: ImageVector, val off: ImageVec
 @Composable
 private fun AppNav(openRide: Int? = null, onOpened: () -> Unit = {}) {
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
-    var stack by remember { mutableStateOf(listOf<String>()) }
+    // Saved, so turning the phone keeps the screen that is open.
+    var stack by rememberSaveable { mutableStateOf(listOf<String>()) }
     // Opened from the "ride synced" notification: go straight to that ride.
     LaunchedEffect(openRide) {
         if (openRide != null) { stack = listOf("ride:$openRide"); onOpened() }
@@ -182,6 +187,7 @@ private fun AppNav(openRide: Int? = null, onOpened: () -> Unit = {}) {
         Box(Modifier.fillMaxSize()) {
             when {
                 top == "suspension" -> SuspensionScreen(onBack = pop)
+                top == "live" -> LiveRideScreen(onBack = pop)
                 top.startsWith("ride:") -> Box(Modifier.fillMaxSize().background(c.app).systemBarsPadding()) {
                     RideScreen(top.removePrefix("ride:").toInt(), onBack = pop)
                 }
@@ -235,6 +241,7 @@ private fun AppNav(openRide: Int? = null, onOpened: () -> Unit = {}) {
                         onRide = { push("ride:$it") },
                         onSuspension = { push("suspension") },
                         onSettings = { tab = Tab.SETTINGS },
+                        onLive = { push("live") },
                     )
                 }
                 Tab.RIDES -> Box(Modifier.fillMaxSize().statusBarsPadding()) { RidesScreen(m, onRide = { push("ride:$it") }) }

@@ -27,6 +27,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
     override suspend fun doWork(): Result {
         val manual = tags.contains(TAG_NOW)
+        // The live ride view holds the bike's connection; the next scheduled sync gets the rides.
+        if (!manual && LiveRide.active) return Result.success()
         SyncState.start(fromEnqueue = manual)
         try {
             var foregroundActive = false

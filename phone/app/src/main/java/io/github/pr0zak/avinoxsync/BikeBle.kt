@@ -22,9 +22,9 @@ import java.util.UUID
  * already has with it (bonds belong to the device, not to an app).
  *
  * The bike speaks DJI DUML frames over one write and one notify
- * characteristic of service FFF0 (docs/FINDINGS.md §1). This app only sends
- * READ requests the Avinox Ride app itself sends; it never sends anything
- * that changes a bike setting (e.g. 57/06).
+ * characteristic of service FFF0 (docs/FINDINGS.md §1). It mostly reads. What it
+ * changes on the bike: power, the max charge limit, and the live ride data
+ * setting while [liveRide] runs.
  *
  * Stage 1: [probe] reads the stored ride range (57/13) and the newest
  * ride's summary (57/14 sub 00), and reports what happened step by step.
@@ -1037,6 +1037,7 @@ object BikeBle {
                 // status push, not by silence.
                 // Check straight away rather than after the first quiet spell.
                 var lastStatus = 0L
+                var restoreTried = false
                 while (true) {
                     // One pass: marked as reading, unless a sync took the connection.
                     val go = synchronized(sessionLock) { if (sessionInUse === s) false else { watcherOn = s; true } }
@@ -1054,6 +1055,11 @@ object BikeBle {
                         }
                         if (f == null || f.src != BIKE || f.set != 0x57 || f.id != 0x09) continue
                         lastStatus = System.currentTimeMillis()
+                        // A live ride view that lost its connection left the bike's setting on.
+                        if (!restoreTried && Prefs(context).liveDataOwnValue != null) {
+                            restoreTried = true
+                            orNull { liveDataSwitch(context, s).restore() }
+                        }
                         val live = parseLive(f.payload) ?: continue
                         // Debug builds: the status bytes after the GPS position, to map new fields.
                         if (BuildConfig.DEBUG) Log.d(TAG, "live18+ " + hex(f.payload.copyOfRange(18, f.payload.size), 64))
@@ -1079,6 +1085,116 @@ object BikeBle {
             }
             kotlinx.coroutines.delay(5_000)
         }
+    }
+
+    /** The drive unit's setting that turns the live ride messages (57/84) on. */
+    private const val LIVE_DATA_SETTING = 0x1c
+
+    private fun liveDataSwitch(context: Context, s: Session): LiveDataSwitch {
+        val prefs = Prefs(context)
+        suspend fun read(): Int? {
+            val p = s.request(0x57, 0x07, byteArrayOf(LIVE_DATA_SETTING.toByte()), timeoutMs = 1_500, attempts = 2).payload
+            val ok = p.size == 4 && p[0].toInt() == 0 && p[1].toInt() == LIVE_DATA_SETTING && p[2].toInt() == 1
+            return if (ok) (p[3].toInt() and 0xFF).takeIf { it <= 1 } else null
+        }
+        return LiveDataSwitch(
+            stored = { prefs.liveDataOwnValue },
+            store = { prefs.storeLiveDataOwnValue(it) },
+            read = { read() },
+            write = { v ->
+                s.request(0x57, 0x06, byteArrayOf(LIVE_DATA_SETTING.toByte(), 0x01, v.toByte()), timeoutMs = 1_500, attempts = 2)
+                (read() == v).also { AppLog.i(TAG, "Live ride data setting $v ${if (it) "confirmed" else "not confirmed"}.") }
+            },
+        )
+    }
+
+    /**
+     * Live ride values until cancelled: turns the bike's live ride data setting on, reports what
+     * comes in, and puts the setting back at the end. Reconnects when the connection drops.
+     */
+    suspend fun liveRide(context: Context, onState: (LiveRide.State) -> Unit) {
+        while (true) {
+            val bike = bondedBike(context) ?: run { onState(LiveRide.State(LiveRide.Link.AWAY)); return }
+            val session = takeSession(context, bike)
+            if (session == null) {
+                val busy = synchronized(sessionLock) { sessionInUse?.closed == false }
+                onState(LiveRide.State(if (busy) LiveRide.Link.BUSY else LiveRide.Link.AWAY))
+                kotlinx.coroutines.delay(if (busy) 1_000 else 3_000)
+                continue
+            }
+            val (s, shared) = session
+            val switch = liveDataSwitch(context, s)
+            try {
+                if (shared) { waitForWatcher(s); s.drain() }
+                if (!liveRideOver(s, switch, onState)) return
+            } catch (e: ConnectionLost) {
+                onState(LiveRide.State(LiveRide.Link.CONNECTING))
+            } finally {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    if (!s.closed) {
+                        val back = withTimeoutOrNull(8_000) { orNull { switch.restore() } } == true
+                        if (!back) AppLog.w(TAG, "Live ride data setting not restored; the next connection restores it.")
+                    }
+                    releaseSession(s)
+                }
+            }
+            kotlinx.coroutines.delay(1_000)
+        }
+    }
+
+    /** One connection's worth of [liveRide]. False when this bike has no live ride data. */
+    private suspend fun liveRideOver(s: Session, switch: LiveDataSwitch, onState: (LiveRide.State) -> Unit): Boolean {
+        val smooth = MotionSmoother()
+        var st = LiveRide.State(LiveRide.Link.CONNECTING)
+        var on = false
+        var refused = 0
+        var lastMotion = 0L
+        var shown = 0L
+        while (!s.closed) {
+            if (!on) {
+                val r = try {
+                    switch.turnOn()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: ConnectionLost) {
+                    throw e
+                } catch (e: Exception) {
+                    null                                   // the drive unit does not answer: it is off
+                }
+                when (r) {
+                    LiveDataSwitch.On.YES -> { on = true; lastMotion = System.currentTimeMillis() }
+                    LiveDataSwitch.On.UNSUPPORTED -> { onState(LiveRide.State(LiveRide.Link.UNSUPPORTED)); return false }
+                    LiveDataSwitch.On.REFUSED -> if (++refused >= 3) { onState(LiveRide.State(LiveRide.Link.UNSUPPORTED)); return false }
+                    null -> { st = LiveRide.State(LiveRide.Link.OFF); onState(st) }
+                }
+                if (!on) { kotlinx.coroutines.delay(2_000); continue }
+            }
+            val f = s.next(500)
+            val now = System.currentTimeMillis()
+            if (f != null && f.src == BIKE && f.set == 0x57) {
+                if (f.id == 0x09) parseLive(f.payload)?.let { st = st.copy(batteryPct = it.batteryPct) }
+                if (f.id == 0x84) Motion.parse(f.payload)?.let {
+                    val m = smooth.add(now, it)
+                    lastMotion = now
+                    // Five redraws a second are enough to read; a shift shows at once.
+                    val changed = m.gear != st.motion?.gear || m.mode != st.motion?.mode
+                    if (changed || now - shown >= 200) {
+                        st = st.copy(link = LiveRide.Link.ON, motion = m)
+                        onState(st)
+                        shown = now
+                    }
+                }
+            }
+            if (now - lastMotion > 3_000) {
+                // The bike was switched off, or it dropped the setting: ask again.
+                smooth.clear()
+                st = st.copy(motion = null)
+                onState(st)
+                on = false
+            }
+        }
+        onState(LiveRide.State(LiveRide.Link.CONNECTING))
+        return true
     }
 
     /** Connects, waits for one live status push, and returns it (null when off). */
