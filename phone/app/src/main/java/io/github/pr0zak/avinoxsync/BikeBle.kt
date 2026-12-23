@@ -10,6 +10,7 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
@@ -688,6 +689,8 @@ object BikeBle {
             if (p.size < 9 || p[0].toInt() != 0) error("ride range reply ${hex(p)}")
             val first = u32(p, 1)
             val last = u32(p, 5)
+            // Before the download: the live ride messages share its connection.
+            restoreLiveData(context, s)
             // The newest ride is always checked, even if an earlier sync gave
             // up on it: a sync during or right after a ride finds it not yet
             // stored, and skipping it for good would lose that ride.
@@ -1037,7 +1040,7 @@ object BikeBle {
                 // status push, not by silence.
                 // Check straight away rather than after the first quiet spell.
                 var lastStatus = 0L
-                var restoreTried = false
+                var restoreAt = 0L
                 while (true) {
                     // One pass: marked as reading, unless a sync took the connection.
                     val go = synchronized(sessionLock) { if (sessionInUse === s) false else { watcherOn = s; true } }
@@ -1056,9 +1059,9 @@ object BikeBle {
                         if (f == null || f.src != BIKE || f.set != 0x57 || f.id != 0x09) continue
                         lastStatus = System.currentTimeMillis()
                         // A live ride view that lost its connection left the bike's setting on.
-                        if (!restoreTried && Prefs(context).liveDataOwnValue != null) {
-                            restoreTried = true
-                            orNull { liveDataSwitch(context, s).restore() }
+                        if (System.currentTimeMillis() >= restoreAt) {
+                            restoreAt = System.currentTimeMillis() + 15_000     // until it worked, but not on every push
+                            restoreLiveData(context, s)
                         }
                         val live = parseLive(f.payload) ?: continue
                         // Debug builds: the status bytes after the GPS position, to map new fields.
@@ -1108,6 +1111,20 @@ object BikeBle {
         )
     }
 
+    /** Puts the live ride data setting back when a live ride view could not; does nothing otherwise. */
+    private suspend fun restoreLiveData(context: Context, s: Session) {
+        if (Prefs(context).liveDataOwnValue == null) return
+        val back = withTimeoutOrNull(8_000) { orNull { liveDataSwitch(context, s).restore() } } == true
+        AppLog.i(TAG, if (back) "Live ride data setting restored after a lost connection." else "Live ride data setting not restored yet.")
+    }
+
+    /** The paired bike; null without one, with Bluetooth off or without the permission. */
+    private fun reachableBike(context: Context): BluetoothDevice? =
+        if (hasPermission(context) && bluetoothOn(context)) orNull { bondedBike(context) } else null
+
+    private fun bluetoothOn(context: Context): Boolean =
+        context.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true
+
     /**
      * Live ride values until cancelled: turns the bike's live ride data setting on, reports what
      * comes in, and puts the setting back at the end. Reconnects when the connection drops.
@@ -1124,7 +1141,14 @@ object BikeBle {
             report(st)
         }
         while (true) {
-            val bike = bondedBike(context) ?: run { onState(LiveRide.State(LiveRide.Link.AWAY)); return }
+            val bike = reachableBike(context)
+            if (bike == null) {
+                // Bluetooth can come back on during a ride, so keep looking.
+                val usable = hasPermission(context) && bluetoothOn(context)
+                onState(LiveRide.State(if (usable) LiveRide.Link.AWAY else LiveRide.Link.NO_BLUETOOTH))
+                kotlinx.coroutines.delay(3_000)
+                continue
+            }
             val session = takeSession(context, bike)
             if (session == null) {
                 val busy = synchronized(sessionLock) { sessionInUse?.closed == false }
@@ -1137,7 +1161,10 @@ object BikeBle {
             try {
                 if (shared) { waitForWatcher(s); s.drain() }
                 if (!liveRideOver(s, switch, onState)) return
-            } catch (e: ConnectionLost) {
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e !is ConnectionLost) AppLog.w(TAG, "Live ride: ${e.javaClass.simpleName}")
                 onState(LiveRide.State(LiveRide.Link.CONNECTING))
             } finally {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
@@ -1161,6 +1188,8 @@ object BikeBle {
         var lastMotion = 0L
         var shown = 0L
         var messages = 0
+        var statusSeen = false                             // since the setting was last turned on
+        var silent = 0
         try { while (!s.closed) {
             if (!on) {
                 val r = try {
@@ -1173,7 +1202,7 @@ object BikeBle {
                     null                                   // the drive unit does not answer: it is off
                 }
                 when (r) {
-                    LiveDataSwitch.On.YES -> { on = true; lastMotion = System.currentTimeMillis() }
+                    LiveDataSwitch.On.YES -> { on = true; statusSeen = false; lastMotion = SystemClock.elapsedRealtime() }
                     LiveDataSwitch.On.UNSUPPORTED -> { onState(LiveRide.State(LiveRide.Link.UNSUPPORTED)); return false }
                     LiveDataSwitch.On.REFUSED -> if (++refused >= 3) { onState(LiveRide.State(LiveRide.Link.UNSUPPORTED)); return false }
                     null -> { st = LiveRide.State(LiveRide.Link.OFF); onState(st) }
@@ -1181,8 +1210,10 @@ object BikeBle {
                 if (!on) { kotlinx.coroutines.delay(2_000); continue }
             }
             val f = s.next(500)
-            val now = System.currentTimeMillis()
+            // Not the clock time: the phone's clock can be corrected during a ride.
+            val now = SystemClock.elapsedRealtime()
             if (f != null && f.src == BIKE && f.set == 0x57) {
+                if (f.id == 0x09) statusSeen = true
                 if (f.id == 0x09) parseLive(f.payload)?.let { st = st.copy(batteryPct = it.batteryPct) }
                 if (f.id == 0x84) Motion.parse(f.payload)?.let {
                     val m = smooth.add(now, it)
@@ -1203,6 +1234,11 @@ object BikeBle {
                 st = st.copy(motion = null)
                 onState(st)
                 on = false
+                // The bike is on and took the setting, yet never sent a message.
+                if (messages == 0 && statusSeen && ++silent >= 3) {
+                    onState(LiveRide.State(LiveRide.Link.UNSUPPORTED, batteryPct = st.batteryPct))
+                    return false
+                }
             }
         } } finally {
             AppLog.i(TAG, "Live ride: $messages messages, last ${st.motion ?: "no values"}")

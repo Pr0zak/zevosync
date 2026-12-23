@@ -70,7 +70,7 @@ fun BikeScreen(m: BikeModel, onLive: () -> Unit, onSuspension: () -> Unit) {
             }
         }
 
-            LiveRideCard(on = m.reach == BikeBle.Reach.ON || (BuildConfig.DEBUG && LiveRide.demo), onLive)
+            LiveRideCard(bikeOn = m.reach == BikeBle.Reach.ON || (BuildConfig.DEBUG && LiveRide.demo), m.busy, onLive)
 
             val latest = m.latest
             val last = latest?.optJSONObject("last_ride")
@@ -107,15 +107,16 @@ fun BikeScreen(m: BikeModel, onLive: () -> Unit, onSuspension: () -> Unit) {
     }
 }
 
-/** Opens the live ride view. Always listed; it opens only while the bike is on. */
+/** Opens the live ride view. Always listed; it opens only while the bike is on and not used by a sync or command. */
 @Composable
-private fun LiveRideCard(on: Boolean, onOpen: () -> Unit) {
+private fun LiveRideCard(bikeOn: Boolean, busy: String?, onOpen: () -> Unit) {
     val c = Avx.c
+    val on = bikeOn && busy == null
     Panel(Modifier.clickable(enabled = on, onClickLabel = "Open live ride", onClick = onOpen)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Live ride", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (on) c.ink else c.mute)
-                Text(if (on) "Speed, gear, battery and power" else "Available while the bike is on", fontSize = 12.sp,
+                Text(if (on) "Speed, gear, battery and power" else if (busy != null) "Busy · $busy" else "Available while the bike is on", fontSize = 12.sp,
                     color = if (on) c.ink2 else c.mute)
             }
             if (on) Text("Open →", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.accent)

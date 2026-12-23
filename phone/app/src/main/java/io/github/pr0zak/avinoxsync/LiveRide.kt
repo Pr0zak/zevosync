@@ -1,15 +1,18 @@
 package io.github.pr0zak.avinoxsync
 
 import android.content.Context
+import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** One live ride message from the bike (57/84, ten a second; docs/FINDINGS.md). */
 data class Motion(
@@ -47,6 +50,7 @@ class MotionSmoother(private val windowMs: Long = 1_000) {
     private val recent = ArrayDeque<Pair<Long, Motion>>()
 
     fun add(at: Long, m: Motion): Motion {
+        if (recent.isNotEmpty() && at < recent.last().first) recent.clear()
         recent.addLast(at to m)
         while (at - recent.first().first >= windowMs) recent.removeFirst()
         fun avg(of: (Motion) -> Int) = Math.round(recent.sumOf { of(it.second) }.toDouble() / recent.size).toInt()
@@ -57,6 +61,15 @@ class MotionSmoother(private val windowMs: Long = 1_000) {
     }
 
     fun clear() = recent.clear()
+}
+
+/** Rider and motor power at one moment; [at] counts from the phone's start. */
+data class PowerPoint(val at: Long, val rider: Int, val motor: Int)
+
+/** The trace with [m] added (if any) and everything older than [keepMs] dropped. */
+fun List<PowerPoint>.plusPower(at: Long, m: Motion?, keepMs: Long): List<PowerPoint> {
+    val kept = filter { at - it.at in 0..keepMs }
+    return if (m == null) kept else kept + PowerPoint(at, m.riderPower, m.motorPower)
 }
 
 /**
@@ -97,7 +110,7 @@ class LiveDataSwitch(
  * back takes a moment after the screen has closed.
  */
 object LiveRide {
-    enum class Link { CONNECTING, ON, OFF, AWAY, BUSY, UNSUPPORTED }
+    enum class Link { CONNECTING, ON, OFF, AWAY, BUSY, NO_BLUETOOTH, UNSUPPORTED }
 
     data class State(
         val link: Link = Link.CONNECTING,
@@ -109,28 +122,60 @@ object LiveRide {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state
-    private var job: Job? = null
+    /** The last minute of power. Kept here so that turning the phone does not clear the graph. */
+    const val TRACE_MS = 60_000L
+    private val _trace = MutableStateFlow(emptyList<PowerPoint>())
+    val trace: StateFlow<List<PowerPoint>> = _trace
+
+    @Volatile private var job: Job? = null
+    private var lateStop: Job? = null
+
+    /** Held by a run until the bike's setting is back, so the next run cannot start before that. */
+    private val running = Mutex()
 
     /** True while the live view uses the bike, the restore after it included. */
-    val active: Boolean get() = job?.isActive == true
+    val active: Boolean get() = running.isLocked || job?.isActive == true
 
     /** Debug builds: made-up values, no bike needed. */
     @Volatile var demo = false
 
+    /** Goes on with the run in progress, or starts one. */
     @Synchronized fun start(context: Context) {
-        val before = job
+        lateStop?.cancel()
+        if (job?.isActive == true) return
         val app = context.applicationContext
-        job = scope.launch {
-            before?.cancelAndJoin()                  // it may still be restoring the setting
-            _state.value = State()
-            if (BuildConfig.DEBUG && demo) demoRun() else BikeBle.liveRide(app) { _state.value = it }
+        _state.value = State()
+        lateinit var mine: Job
+        mine = scope.launch(start = CoroutineStart.LAZY) {
+            running.withLock {
+                if (BuildConfig.DEBUG && demo) demoRun { show(mine, it) } else BikeBle.liveRide(app) { show(mine, it) }
+            }
         }
+        job = mine
+        mine.start()
     }
 
-    @Synchronized fun stop() { job?.cancel() }
+    /** Values from a run that was stopped are dropped: they are not live any more. */
+    @Synchronized private fun show(from: Job, s: State) {
+        if (job !== from || !from.isActive) return
+        _state.value = s
+        _trace.value = _trace.value.plusPower(SystemClock.elapsedRealtime(), s.motion, TRACE_MS)
+    }
+
+    @Synchronized fun stop() {
+        lateStop?.cancel()
+        job?.cancel()
+        _state.value = State()
+    }
+
+    /** The phone is being turned: the screen is back in a moment, and stops as usual if it is not. */
+    @Synchronized fun stopSoon() {
+        lateStop?.cancel()
+        lateStop = scope.launch { delay(5_000); stop() }
+    }
 
     /** A minute and a half of rolling trail, repeated: climbs, shifts and a burst in Turbo. */
-    private suspend fun demoRun() {
+    private suspend fun demoRun(report: (State) -> Unit) {
         var i = 0
         val smooth = MotionSmoother()
         while (true) {
@@ -146,7 +191,7 @@ object LiveRide {
                 speedKmh = ((if (turbo) 33 else 25) - 7 * hill).toInt(), cadence = (78 - 6 * hill).toInt(),
                 gear = ((if (turbo) 9 else 8) - 2 * hill).toInt(),
             )
-            _state.value = State(Link.ON, smooth.add((t * 1000).toLong(), m), (78 - t).toInt().coerceAtLeast(12))
+            report(State(Link.ON, smooth.add((t * 1000).toLong(), m), (78 - t).toInt().coerceAtLeast(12)))
             i++
             delay(200)
         }

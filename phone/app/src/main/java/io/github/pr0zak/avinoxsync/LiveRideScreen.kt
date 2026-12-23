@@ -1,5 +1,7 @@
 package io.github.pr0zak.avinoxsync
 
+import android.app.Activity
+import android.os.SystemClock
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -19,10 +21,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,17 +34,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -61,14 +62,14 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.delay
 
 /** Where the power graph's scale starts; it grows with the ride's peaks. */
 private const val GRAPH_MIN_W = 300f
-private const val GRAPH_MS = 60_000L
 /** Cogs drawn in the gear strip. The bike does not send how many it has. */
 private const val COGS = 12
-
-private class Point(val at: Long, val rider: Int, val motor: Int)
+/** A higher gear number is taken as "not known". */
+private const val MAX_GEAR = 20
 
 /**
  * The ride as it happens: speed and gear, the battery, a minute of rider and
@@ -81,27 +82,21 @@ fun LiveRideScreen(onBack: () -> Unit) {
     val st by LiveRide.state.collectAsState()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
+        // Turning the phone rebuilds the screen; the connection stays up meanwhile.
+        fun leave() { if ((context as? Activity)?.isChangingConfigurations == true) LiveRide.stopSoon() else LiveRide.stop() }
         val obs = LifecycleEventObserver { _, e ->
             if (e == Lifecycle.Event.ON_RESUME) LiveRide.start(context)
-            if (e == Lifecycle.Event.ON_PAUSE) LiveRide.stop()
+            if (e == Lifecycle.Event.ON_PAUSE) leave()
         }
         lifecycle.addObserver(obs)
         view.keepScreenOn = true
         onDispose {
             lifecycle.removeObserver(obs)
             view.keepScreenOn = false
-            LiveRide.stop()
+            leave()
         }
     }
-    // The last minute of power. A gap in the messages stays a gap in the graph.
-    val trace = remember { mutableStateListOf<Point>() }
-    LaunchedEffect(Unit) {
-        LiveRide.state.collect { s ->
-            val now = System.currentTimeMillis()
-            s.motion?.let { trace.add(Point(now, it.riderPower, it.motorPower)) }
-            while (trace.isNotEmpty() && now - trace.first().at > GRAPH_MS) trace.removeAt(0)
-        }
-    }
+    val trace by LiveRide.trace.collectAsState()
     val c = Avx.c
     val m = st.motion
     Column(Modifier.fillMaxSize().background(c.app).systemBarsPadding()) {
@@ -111,7 +106,8 @@ fun LiveRideScreen(onBack: () -> Unit) {
                 LiveRide.Link.ON -> (if (m != null) "Live" else "No live data") to (if (m != null) c.accent else c.warn)
                 LiveRide.Link.OFF -> "Bike off" to c.warn
                 LiveRide.Link.AWAY -> "Not nearby" to c.ink2
-                LiveRide.Link.BUSY -> "Syncing" to c.ink2
+                LiveRide.Link.BUSY -> "Bike busy" to c.ink2
+                LiveRide.Link.NO_BLUETOOTH -> "No Bluetooth" to c.warn
                 LiveRide.Link.UNSUPPORTED -> "Not available" to c.warn
             }
             Chip(word, color, c.panel2, Modifier.padding(end = 12.dp))
@@ -119,7 +115,8 @@ fun LiveRideScreen(onBack: () -> Unit) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             // Everything fits without scrolling: hands stay on the bars. Only very low windows scroll.
             val wide = maxWidth > maxHeight
-            val fits = maxHeight >= if (wide) 250.dp else 600.dp
+            val font = LocalDensity.current.fontScale.coerceAtLeast(1f)
+            val fits = st.link != LiveRide.Link.UNSUPPORTED && maxHeight >= (if (wide) 250.dp else 600.dp) * font
             val scroll = rememberScrollState()
             if (wide) {
                 Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -127,7 +124,7 @@ fun LiveRideScreen(onBack: () -> Unit) {
                     Column(
                         Modifier.weight(1f).then(if (fits) Modifier.fillMaxHeight() else Modifier.verticalScroll(scroll)).padding(bottom = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) { Panels(st, trace, if (fits) Modifier.weight(1f) else Modifier.height(170.dp), compact = true) }
+                    ) { Panels(st, trace, if (fits) Modifier.weight(1f) else Modifier.height(170.dp * font), compact = true) }
                 }
             } else {
                 Column(
@@ -135,8 +132,8 @@ fun LiveRideScreen(onBack: () -> Unit) {
                         .padding(horizontal = 16.dp).padding(bottom = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    SpeedAndGear(m, Modifier.fillMaxWidth().then(if (fits) Modifier.weight(1.15f) else Modifier.height(240.dp)))
-                    Panels(st, trace, if (fits) Modifier.weight(1f) else Modifier.height(190.dp), compact = false)
+                    SpeedAndGear(m, Modifier.fillMaxWidth().then(if (fits) Modifier.weight(1.15f) else Modifier.height(240.dp * font)))
+                    Panels(st, trace, if (fits) Modifier.weight(1f) else Modifier.height(190.dp * font), compact = false)
                 }
             }
         }
@@ -160,16 +157,20 @@ private fun glide(target: Float): Float {
 @Composable
 private fun SpeedAndGear(m: Motion?, modifier: Modifier) {
     val c = Avx.c
-    val gear = m?.gear?.takeIf { it > 0 }
+    val gear = m?.gear?.takeIf { it in 1..MAX_GEAR }
     val shape = RoundedCornerShape(22.dp)
     BoxWithConstraints(
         modifier.clip(shape).background(c.panel).border(1.dp, c.line, shape).topo(c.topo, 3),
     ) {
         // As large as the card allows, with room for two digits and the gear beside them.
         val low = maxHeight < 240.dp
-        val big = minOf(maxWidth * 0.64f, (maxHeight - 112.dp) / DIGIT_HEIGHT).coerceAtLeast(40.dp)
+        val font = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        // The bike sends whole km/h, so there is no decimal to show.
+        val speed = m?.let { "%.0f".format(Units.speed(it.speedKmh.toDouble())) } ?: "—"
+        val width = maxWidth * if (speed.length > 2) 0.42f else 0.64f
+        val big = minOf(width, (maxHeight - 88.dp - 24.dp * font) / DIGIT_HEIGHT).coerceAtLeast(40.dp)
         Column(Modifier.fillMaxSize().padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(Modifier.height(24.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.heightIn(min = 24.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (m != null) {
                     Box(Modifier.size(8.dp).clip(CircleShape).background(AssistColors.of(m.mode)))
                     Spacer(Modifier.width(6.dp))
@@ -180,8 +181,7 @@ private fun SpeedAndGear(m: Motion?, modifier: Modifier) {
                 // Equal space on both sides keeps the speed in the middle; the gear hangs off its foot.
                 Row(Modifier.height(IntrinsicSize.Min)) {
                     Spacer(Modifier.weight(1f))
-                    // The bike sends whole km/h, so there is no decimal to show.
-                    Digits(m?.let { "%.0f".format(Units.speed(it.speedKmh.toDouble())) } ?: "—", big, c.ink)
+                    Digits(speed, big, c.ink)
                     Column(Modifier.weight(1f).fillMaxHeight().padding(start = 10.dp), verticalArrangement = Arrangement.SpaceBetween) {
                         Text(Units.speedUnit, fontSize = 17.sp, lineHeight = 17.sp, color = c.ink2)
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -236,11 +236,11 @@ private fun Cassette(gear: Int?, modifier: Modifier) {
 }
 
 @Composable
-private fun Panels(st: LiveRide.State, trace: List<Point>, power: Modifier, compact: Boolean) {
+private fun Panels(st: LiveRide.State, trace: List<PowerPoint>, power: Modifier, compact: Boolean) {
     val c = Avx.c
     val m = st.motion
     if (st.link == LiveRide.Link.UNSUPPORTED) {
-        Panel { Text("This bike did not turn on live ride data.", fontSize = 14.sp, color = c.ink) }
+        Panel { Text("No live data from this bike.", fontSize = 14.sp, color = c.ink) }
     }
     BatteryBar(st.batteryPct, compact)
     PowerGraph(m, trace, power, compact)
@@ -249,7 +249,8 @@ private fun Panels(st: LiveRide.State, trace: List<Point>, power: Modifier, comp
         Tile("Rider torque", show(m?.riderTorque), "Nm", Modifier.weight(1f), c.you)
         Tile("Motor torque", show(m?.motorTorque), "Nm", Modifier.weight(1f), c.motor)
     }
-    if (!compact) Text("The bike's live data setting is on while this screen is open.", fontSize = 12.sp, color = c.mute,
+    // Keeps its line while empty, so nothing moves when the values start.
+    if (!compact) Text(if (st.link == LiveRide.Link.ON) "The bike's live data setting is on while this screen is open." else "", fontSize = 12.sp, color = c.mute,
         textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
 }
 
@@ -260,7 +261,7 @@ private fun BatteryBar(pct: Int?, compact: Boolean) {
     val level by animateColorAsState(batteryColor(pct, c), tween(400), label = "battery")
     Panel(padding = if (compact) 8.dp else 12.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.width(if (compact) 72.dp else 116.dp)) {
+            Column(Modifier.widthIn(min = if (compact) 72.dp else 116.dp).padding(end = 8.dp)) {
                 Lbl("Battery")
                 Num(show(pct), if (compact) 28 else 44, unit = "%".takeIf { pct != null }, color = if (pct == null) c.ink2 else level,
                     weight = FontWeight.Bold)
@@ -273,7 +274,7 @@ private fun BatteryBar(pct: Int?, compact: Boolean) {
 
 /** Rider and motor power now, over a graph of the last minute. */
 @Composable
-private fun PowerGraph(m: Motion?, trace: List<Point>, modifier: Modifier, compact: Boolean) {
+private fun PowerGraph(m: Motion?, trace: List<PowerPoint>, modifier: Modifier, compact: Boolean) {
     val c = Avx.c
     Panel(modifier, padding = if (compact) 10.dp else 14.dp) { Column(Modifier.fillMaxSize()) {
         Row {
@@ -288,18 +289,21 @@ private fun PowerGraph(m: Motion?, trace: List<Point>, modifier: Modifier, compa
         }
         Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
         val top = glide(maxOf(GRAPH_MIN_W, (trace.maxOfOrNull { maxOf(it.rider, it.motor) } ?: 0) * 1.1f))
+        // The graph moves on by itself, so power from before a lost connection does not stand at "now".
+        val now by produceState(SystemClock.elapsedRealtime()) { while (true) { value = SystemClock.elapsedRealtime(); delay(200) } }
         Canvas(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
             for (k in 0..2) {
                 val y = size.height * k / 2
                 drawLine(c.line, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
             }
-            val end = trace.lastOrNull()?.at ?: return@Canvas
-            fun curve(color: Color, of: (Point) -> Int) {
-                val x = { p: Point -> size.width * (1 - (end - p.at) / GRAPH_MS.toFloat()) }
-                val y = { p: Point -> size.height * (1 - of(p) / top) }
+            if (trace.isEmpty()) return@Canvas
+            val end = maxOf(now, trace.last().at)
+            fun curve(color: Color, of: (PowerPoint) -> Int) {
+                val x = { p: PowerPoint -> size.width * (1 - (end - p.at) / LiveRide.TRACE_MS.toFloat()) }
+                val y = { p: PowerPoint -> size.height * (1 - of(p) / top) }
                 val line = Path()
                 val area = Path()
-                var last: Point? = null
+                var last: PowerPoint? = null
                 for (p in trace) {
                     val before = last
                     if (before == null || p.at - before.at > 1_500) {
@@ -312,7 +316,7 @@ private fun PowerGraph(m: Motion?, trace: List<Point>, modifier: Modifier, compa
                 last?.let { area.lineTo(x(it), size.height); area.close() }
                 drawPath(area, Brush.verticalGradient(listOf(color.copy(alpha = 0.35f), color.copy(alpha = 0.02f))))
                 drawPath(line, color, style = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-                last?.let {
+                if (m != null) last?.let {
                     drawCircle(color.copy(alpha = 0.25f), 7.dp.toPx(), Offset(size.width - 4.dp.toPx(), y(it)))
                     drawCircle(color, 3.5.dp.toPx(), Offset(size.width - 4.dp.toPx(), y(it)))
                 }

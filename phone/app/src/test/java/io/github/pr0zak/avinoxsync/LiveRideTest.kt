@@ -97,4 +97,35 @@ class LiveRideTest {
         assertFalse(b.switch.restore())
         assertEquals(0, b.stored)
     }
+
+    @Test fun refused_change_can_still_be_put_back() = runBlocking {
+        val b = Bike(0).apply { accepts = false }
+        assertEquals(LiveDataSwitch.On.REFUSED, b.switch.turnOn())
+        assertEquals(0, b.stored)
+        assertTrue(b.switch.restore())
+        assertNull(b.stored)
+    }
+
+    @Test fun restore_without_a_stored_value_writes_nothing() = runBlocking {
+        val b = Bike(1)
+        assertTrue(b.switch.restore())
+        assertTrue(b.writes.isEmpty())
+    }
+
+    @Test fun average_starts_again_after_a_gap_or_a_step_back_in_time() {
+        val s = MotionSmoother()
+        s.add(10_000, motion(100))
+        assertEquals(300, s.add(12_000, motion(300)).motorPower)
+        assertEquals(500, s.add(5_000, motion(500)).motorPower)
+    }
+
+    @Test fun trace_keeps_the_last_minute_and_equal_values() {
+        var t = emptyList<PowerPoint>()
+        for (at in 0L..70_000L step 200) t = t.plusPower(at, motion(0), 60_000)   // stopped: the same values each time
+        assertEquals(10_000L, t.first().at); assertEquals(70_000L, t.last().at)
+        assertEquals(301, t.size)
+        t = t.plusPower(100_000, null, 60_000)                                    // no values: only drops
+        assertEquals(40_000L, t.first().at); assertEquals(70_000L, t.last().at)
+        assertTrue(t.plusPower(200_000, null, 60_000).isEmpty())
+    }
 }
