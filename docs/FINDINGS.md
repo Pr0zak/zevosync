@@ -14,16 +14,14 @@ with or endorsed by DJI or Avinox.
 | Temperature | yes (drive unit and battery) | yes |
 | Charging, and time left to the max charge | yes | no |
 | Ride being recorded | yes | no |
-| Speed, cadence, gear | not found | yes |
-| Rider and motor power, torque | not found | yes |
+| Speed, cadence, gear | yes, once turned on (`57/84`) | yes |
+| Rider and motor power, torque | yes, once turned on (`57/84`) | yes |
 | Distance, altitude, gradient, odometer | not found | yes |
 | Heart rate, rider energy | not found | yes |
 
 - "Live" is what the bike sends to ZevoSync about once a second without being
-  asked. "Not found" means it is not in those messages.
-- Avinox Ride also asks the bike for data all the time (`57/81`, `57/07`,
-  `57/90`). ZevoSync does not send most of these requests. Whether the answers
-  contain live ride data is not known.
+  asked, except `57/84`, which is off until a setting turns it on. ZevoSync does
+  not turn it on yet. "Not found" means no live message is known to contain it.
 - The bike does not report a charger that is connected but not charging.
 - The bike records each ride itself. The file can be downloaded once the ride
   has ended.
@@ -70,6 +68,38 @@ Messages are written below as `set/id`, so `57/09` is set `0x57`, id `0x09`.
 | 57 | assist mode: 0 Off, 1 Eco, 2 Trail, 3 Turbo, 4 Auto, 5 Boost |
 | 58–59 | seconds left to the max charge (u16). 0 when not charging, never below 60 while charging |
 | 61 | ride recording: 0 no, 1 or 3 yes |
+
+### `57/84`: ride data, 10 times a second
+
+Off by default. The setting belongs to the drive unit (`0x05`):
+
+| Action | Message |
+|--------|---------|
+| Read the setting | `57/07 [1c]`, answer `[00 1c 01 <0 or 1>]` |
+| Turn on | `57/06 [1c 01 01]` |
+| Turn off | `57/06 [1c 01 00]` |
+
+All values are whole numbers. The names come from the Avinox Ride app; the
+values marked "checked" match the ride file.
+
+| Byte | Meaning | |
+|------|---------|---|
+| 0 | always 0 so far | |
+| 1–8 | counter in milliseconds (u64) | |
+| 9 | assist mode, same numbers as `57/09` byte 57 | checked |
+| 10–11 | highest motor power, W (u16) | |
+| 12–13 | highest rider power, W (u16) | |
+| 14–15 | motor power, W (u16) | checked |
+| 16–17 | rider power, W (u16) | checked |
+| 18–19 | highest motor torque, Nm (u16) | |
+| 20–21 | highest rider torque, Nm (u16) | |
+| 22–23 | motor torque, Nm (u16) | checked |
+| 24–25 | rider torque, Nm (u16) | checked |
+| 26–27 | highest speed, km/h (u16) | |
+| 28–29 | highest cadence, rpm (u16) | |
+| 30–31 | speed, km/h (u16) | checked |
+| 32–33 | cadence, rpm (u16) | checked |
+| 34 | gear, 0 until the first one is known | checked |
 
 ### Other messages
 
@@ -124,8 +154,8 @@ A 251-byte header, then about one sample per second. All little-endian.
 
 ### Samples
 
-Each sample is `0x02EB` (u16), its length (u16) and a protobuf message. Read to
-the end of the file; the number of samples can differ by one from the expected
+Each sample is `0x02EB` (u16), the message length (u16), a protobuf message and
+2 more bytes that the length does not include. Read to the end of the file; the number of samples can differ by one from the expected
 count. A missing field means no value, not 0.
 
 | Field | Meaning | Divide by |
@@ -181,7 +211,8 @@ answer after waking, and to go silent after power off.
 | `57/09` byte 60 | usually 0; 1 or 2 for a short time after power on or the end of a recording |
 | `57/09` byte 61 | why it changes from 1 to 3 during a ride |
 | `57/0b` bytes 1–3 | bytes 1–2 fall during charging |
-| `57/81 [13]` | Avinox Ride asks for it about once a second; the answer was four zero bytes with the bike standing still |
+| `57/81 [13]` | Avinox Ride asks for it about once a second; the answer is four zero bytes, also while pedalling |
+| `57/03` | Avinox Ride can read speed, power, torque, ride time and distance from it; never seen |
 | `57/07 [32]` | Avinox Ride asks for it repeatedly; contains a number that changes slowly |
 | `57/90`, rest of `57/07` | Avinox Ride asks for most of these repeatedly; the answers look like settings |
 | `57/23` byte 4 | possibly HR assist, not confirmed |
