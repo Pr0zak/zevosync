@@ -164,6 +164,15 @@ internal fun chargingText(leftS: Int): String {
     return if (min < 60) "Charging · $min min left" else "Charging · ${min / 60} h ${min % 60} min left"
 }
 
+/** The battery level's color, blending smoothly: green above 45%, to amber by 30%, to red by 15%. */
+internal fun batteryColor(pct: Int?, c: AvxColors): Color = when {
+    pct == null -> c.mute
+    pct >= 45 -> c.accent
+    pct >= 30 -> lerp(c.warn, c.accent, (pct - 30) / 15f)
+    pct >= 15 -> lerp(c.crit, c.warn, (pct - 15) / 15f)
+    else -> c.crit
+}
+
 @Composable
 private fun BatteryHero(m: BikeModel) {
     val c = Avx.c
@@ -175,15 +184,7 @@ private fun BatteryHero(m: BikeModel) {
     val limit = live?.chargeLimit?.takeIf { it in 1..100 }
     val atLimit = live != null && !live.charging && limit != null && live.batteryPct >= limit
     val ppm = m.pctPerMile()
-    // The level colour blends smoothly: green above 45%, to amber by 30%, to red by 15%.
-    val levelTarget = when {
-        pct == null -> c.mute
-        charging -> c.accent
-        pct >= 45 -> c.accent
-        pct >= 30 -> lerp(c.warn, c.accent, (pct - 30) / 15f)
-        pct >= 15 -> lerp(c.crit, c.warn, (pct - 15) / 15f)
-        else -> c.crit
-    }
+    val levelTarget = if (pct != null && charging) c.accent else batteryColor(pct, c)
     val level by androidx.compose.animation.animateColorAsState(levelTarget, tween(600), label = "level")
     // The bike is on and not charging.
     val draining = live != null && !live.charging && !atLimit
@@ -274,7 +275,10 @@ private fun BatteryHero(m: BikeModel) {
  * and the cell at the level dims and brightens.
  */
 @Composable
-private fun Cells(pct: Int?, color: Color, charging: Boolean, draining: Boolean, limit: Int?, modifier: Modifier) {
+internal fun Cells(
+    pct: Int?, color: Color, charging: Boolean, draining: Boolean, limit: Int?, modifier: Modifier,
+    height: androidx.compose.ui.unit.Dp = 18.dp,
+) {
     val c = Avx.c
     val shown by animateFloatAsState((pct ?: 0) / 100f, tween(700), label = "cells")
     val still = rememberReduceMotion()
@@ -291,7 +295,7 @@ private fun Cells(pct: Int?, color: Color, charging: Boolean, draining: Boolean,
         if (charging) append(", charging")
         if (limit != null) append(", charges to $limit%")
     }
-    Canvas(modifier.fillMaxWidth().height(18.dp).semantics { contentDescription = spoken }) {
+    Canvas(modifier.fillMaxWidth().height(height).semantics { contentDescription = spoken }) {
         val gap = 3.dp.toPx()
         val w = (size.width - gap * 9) / 10
         val h = size.height

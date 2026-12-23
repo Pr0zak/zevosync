@@ -146,7 +146,7 @@ object LiveRide {
                 speedKmh = ((if (turbo) 33 else 25) - 7 * hill).toInt(), cadence = (78 - 6 * hill).toInt(),
                 gear = ((if (turbo) 9 else 8) - 2 * hill).toInt(),
             )
-            _state.value = State(Link.ON, smooth.add((t * 1000).toLong(), m), 71)
+            _state.value = State(Link.ON, smooth.add((t * 1000).toLong(), m), (78 - t).toInt().coerceAtLeast(12))
             i++
             delay(200)
         }

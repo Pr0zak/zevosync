@@ -20,9 +20,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -45,13 +47,15 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -67,8 +71,8 @@ private const val COGS = 12
 private class Point(val at: Long, val rider: Int, val motor: Int)
 
 /**
- * The ride as it happens: a speed dial in the assist mode's color, the gear, a minute of rider and
- * motor power, then cadence, torque and battery. Runs only while it is in front, with the screen kept on.
+ * The ride as it happens: speed and gear, the battery, a minute of rider and
+ * motor power, then cadence and torque. Runs only while it is in front, with the screen kept on.
  */
 @Composable
 fun LiveRideScreen(onBack: () -> Unit) {
@@ -119,7 +123,7 @@ fun LiveRideScreen(onBack: () -> Unit) {
             val scroll = rememberScrollState()
             if (wide) {
                 Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SpeedDial(m, Modifier.weight(0.8f).fillMaxHeight().padding(bottom = 8.dp))
+                    SpeedAndGear(m, Modifier.weight(0.9f).fillMaxHeight().padding(bottom = 8.dp))
                     Column(
                         Modifier.weight(1f).then(if (fits) Modifier.fillMaxHeight() else Modifier.verticalScroll(scroll)).padding(bottom = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -131,7 +135,7 @@ fun LiveRideScreen(onBack: () -> Unit) {
                         .padding(horizontal = 16.dp).padding(bottom = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    SpeedDial(m, Modifier.fillMaxWidth().then(if (fits) Modifier.weight(1.5f) else Modifier.height(280.dp)))
+                    SpeedAndGear(m, Modifier.fillMaxWidth().then(if (fits) Modifier.weight(1.15f) else Modifier.height(240.dp)))
                     Panels(st, trace, if (fits) Modifier.weight(1f) else Modifier.height(190.dp), compact = false)
                 }
             }
@@ -149,65 +153,84 @@ private fun glide(target: Float): Float {
     return v
 }
 
-/** A 260-degree dial with the speed in the middle and the assist mode under it. */
+/**
+ * The speed, centered and the largest thing on the screen, with the gear as a small number at its
+ * foot, the assist mode above and the gear as a cassette below.
+ */
 @Composable
-private fun SpeedDial(m: Motion?, modifier: Modifier) {
+private fun SpeedAndGear(m: Motion?, modifier: Modifier) {
     val c = Avx.c
-    val full = if (Units.metric) 60 else 40
-    val speed = m?.let { Units.speed(it.speedKmh.toDouble()).toFloat() }
-    val frac = glide(((speed ?: 0f) / full).coerceIn(0f, 1f))
-    val mode by animateColorAsState(if (m == null) c.mute else AssistColors.of(m.mode), tween(400), label = "mode")
-    val measurer = rememberTextMeasurer()
-    val tickText = AvxType.mono.copy(color = c.mute, fontSize = 12.sp)
-    Box(
-        modifier.clip(RoundedCornerShape(22.dp)).background(c.panel)
-            .border(1.dp, c.line, RoundedCornerShape(22.dp)).topo(c.topo, 5)
-            .semantics(mergeDescendants = true) {},
-        contentAlignment = Alignment.Center,
+    val gear = m?.gear?.takeIf { it > 0 }
+    val shape = RoundedCornerShape(22.dp)
+    BoxWithConstraints(
+        modifier.clip(shape).background(c.panel).border(1.dp, c.line, shape).topo(c.topo, 3),
     ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val start = 140f
-            val sweep = 260f
-            val band = 16.dp.toPx()
-            // The dial is open at the bottom, so its middle sits a little low.
-            val r = minOf(size.width / 2, size.height / 1.82f) - band
-            val mid = Offset(size.width / 2, band * 1.1f + r)
-            val box = Offset(mid.x - r, mid.y - r)
-            val round = Stroke(band, cap = StrokeCap.Round)
-            drawArc(c.panel2, start, sweep, false, box, Size(r * 2, r * 2), style = round)
-            if (frac > 0.002f) {
-                // A soft glow under the lit part.
-                for (k in 3 downTo 1) {
-                    drawArc(mode.copy(alpha = 0.07f), start, sweep * frac, false, box, Size(r * 2, r * 2),
-                        style = Stroke(band + k * 7.dp.toPx(), cap = StrokeCap.Round))
-                }
-                drawArc(mode, start, sweep * frac, false, box, Size(r * 2, r * 2), style = round)
-            }
-            for (i in 0..full step 5) {
-                val a = Math.toRadians((start + sweep * i / full).toDouble())
-                val dir = Offset(kotlin.math.cos(a).toFloat(), kotlin.math.sin(a).toFloat())
-                val major = i % 10 == 0
-                val outer = r - band * 0.95f
-                drawLine(if (major) c.ink2 else c.line, mid + dir * outer,
-                    mid + dir * (outer - (if (major) 9 else 5).dp.toPx()), strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round)
-                if (major) {
-                    val t = measurer.measure("$i", tickText)
-                    val at = mid + dir * (outer - 21.dp.toPx())
-                    drawText(t, topLeft = Offset(at.x - t.size.width / 2, at.y - t.size.height / 2))
+        // As large as the card allows, with room for two digits and the gear beside them.
+        val low = maxHeight < 240.dp
+        val big = minOf(maxWidth * 0.64f, (maxHeight - 112.dp) / DIGIT_HEIGHT).coerceAtLeast(40.dp)
+        Column(Modifier.fillMaxSize().padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(Modifier.height(24.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (m != null) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(AssistColors.of(m.mode)))
+                    Spacer(Modifier.width(6.dp))
+                    Text(AssistColors.name(m.mode), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.ink)
                 }
             }
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                // Equal space on both sides keeps the speed in the middle; the gear hangs off its foot.
+                Row(Modifier.height(IntrinsicSize.Min)) {
+                    Spacer(Modifier.weight(1f))
+                    // The bike sends whole km/h, so there is no decimal to show.
+                    Digits(m?.let { "%.0f".format(Units.speed(it.speedKmh.toDouble())) } ?: "—", big, c.ink)
+                    Column(Modifier.weight(1f).fillMaxHeight().padding(start = 10.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                        Text(Units.speedUnit, fontSize = 17.sp, lineHeight = 17.sp, color = c.ink2)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Lbl("Gear")
+                            Digits(show(gear), big * 0.32f, if (gear == null) c.ink2 else c.gear)
+                        }
+                    }
+                }
+            }
+            Cassette(gear, Modifier.fillMaxWidth().height(if (low) 24.dp else 32.dp))
         }
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(top = 34.dp)) {
-            // The bike sends whole km/h, so there is no decimal to show.
-            Text(speed?.let { "%.0f".format(it) } ?: "—", style = AvxType.num(104, FontWeight.Bold), color = c.ink, maxLines = 1)
-            Text(Units.speedUnit, fontSize = 16.sp, color = c.ink2)
-            Spacer(Modifier.height(14.dp))
+    }
+}
+
+/** Height of the number font's digits, as a part of the font size. */
+private const val DIGIT_HEIGHT = 0.71f
+
+/**
+ * A number that takes only the height of its digits, without the font's space above and below, so
+ * it can fill a card and line up with what is beside it. Sized in dp: the card sets the size.
+ */
+@Composable
+private fun Digits(text: String, size: Dp, color: Color) {
+    val sp = with(LocalDensity.current) { size.toSp() }
+    Text(
+        text, maxLines = 1, softWrap = false, color = color,
+        style = AvxType.num(10, FontWeight.Bold).copy(fontSize = sp, lineHeight = sp),
+        modifier = Modifier.layout { measurable, constraints ->
+            val p = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+            val h = (size.toPx() * DIGIT_HEIGHT).toInt()
+            layout(p.width, h) { p.place(0, h - p[FirstBaseline]) }
+        },
+    )
+}
+
+/** One bar per cog, tallest in the easiest gear, with the gear in use lit. */
+@Composable
+private fun Cassette(gear: Int?, modifier: Modifier) {
+    val c = Avx.c
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+        val n = maxOf(COGS, gear ?: 0)
+        for (g in 1..n) {
+            val lit = g == gear
+            val tint by animateColorAsState(if (lit) c.gear else c.panel2, tween(180), label = "cog")
             Box(
-                Modifier.clip(RoundedCornerShape(50)).background(mode.copy(alpha = 0.18f))
-                    .border(1.dp, mode.copy(alpha = 0.6f), RoundedCornerShape(50)).padding(horizontal = 18.dp, vertical = 6.dp),
-            ) {
-                Text(if (m == null) "—" else AssistColors.name(m.mode), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = c.ink)
-            }
+                Modifier.weight(1f).fillMaxHeight(1f - 0.62f * (g - 1) / (n - 1))
+                    .clip(RoundedCornerShape(4.dp)).background(tint)
+                    .border(1.dp, if (lit) c.gear else c.line, RoundedCornerShape(4.dp)),
+            )
         }
     }
 }
@@ -219,42 +242,31 @@ private fun Panels(st: LiveRide.State, trace: List<Point>, power: Modifier, comp
     if (st.link == LiveRide.Link.UNSUPPORTED) {
         Panel { Text("This bike did not turn on live ride data.", fontSize = 14.sp, color = c.ink) }
     }
-    GearStrip(m?.gear?.takeIf { it > 0 }, compact)
+    BatteryBar(st.batteryPct, compact)
     PowerGraph(m, trace, power, compact)
     Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Tile("Cadence", show(m?.cadence), "rpm", Modifier.weight(1f))
-        Tile("Rider", show(m?.riderTorque), "Nm", Modifier.weight(1f), c.you)
-        Tile("Motor", show(m?.motorTorque), "Nm", Modifier.weight(1f), c.motor)
-        Tile("Battery", show(st.batteryPct), "%", Modifier.weight(1f))
+        Tile("Rider torque", show(m?.riderTorque), "Nm", Modifier.weight(1f), c.you)
+        Tile("Motor torque", show(m?.motorTorque), "Nm", Modifier.weight(1f), c.motor)
     }
     if (!compact) Text("The bike's live data setting is on while this screen is open.", fontSize = 12.sp, color = c.mute,
         textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
 }
 
-/** The gear as a number and as a cassette: one bar per cog, tallest in the easiest gear. */
+/** The battery as a large number and the ten cells from Home. */
 @Composable
-private fun GearStrip(gear: Int?, compact: Boolean) {
+private fun BatteryBar(pct: Int?, compact: Boolean) {
     val c = Avx.c
+    val level by animateColorAsState(batteryColor(pct, c), tween(400), label = "battery")
     Panel(padding = if (compact) 8.dp else 12.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Lbl("Gear", Modifier.width(38.dp))
-            Text(show(gear), style = AvxType.num(if (compact) 40 else 56, FontWeight.Bold), color = if (gear == null) c.ink2 else c.gear,
-                maxLines = 1, textAlign = TextAlign.Center, modifier = Modifier.width(if (compact) 62.dp else 84.dp))
-            Row(
-                Modifier.weight(1f).height(if (compact) 38.dp else 56.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val n = maxOf(COGS, gear ?: 0)
-                for (g in 1..n) {
-                    val lit = g == gear
-                    val tint by animateColorAsState(if (lit) c.gear else c.panel2, tween(180), label = "cog")
-                    Box(
-                        Modifier.weight(1f).fillMaxHeight(1f - 0.62f * (g - 1) / (n - 1))
-                            .clip(RoundedCornerShape(4.dp)).background(tint)
-                            .border(1.dp, if (lit) c.gear else c.line, RoundedCornerShape(4.dp)),
-                    )
-                }
+            Column(Modifier.width(if (compact) 72.dp else 116.dp)) {
+                Lbl("Battery")
+                Num(show(pct), if (compact) 28 else 44, unit = "%".takeIf { pct != null }, color = if (pct == null) c.ink2 else level,
+                    weight = FontWeight.Bold)
             }
+            Cells(pct, level, charging = false, draining = pct != null, limit = null, Modifier.weight(1f),
+                height = if (compact) 28.dp else 40.dp)
         }
     }
 }
