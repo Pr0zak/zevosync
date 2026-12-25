@@ -279,6 +279,7 @@ object BikeBle {
         private val linked = java.util.concurrent.atomic.AtomicBoolean(false)
         @Volatile private var closing = false
         @Volatile var lastLive: Live? = null
+        @Volatile var chargeW: Int? = null
 
         private val cb = object : BluetoothGattCallback() {
             override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
@@ -318,6 +319,7 @@ object BikeBle {
                         prefs.lastLiveAt = live.at
                     }
                 }
+                if (it.src == BIKE && it.set == 0x57 && it.id == 0x0b) chargeW = parseChargeW(it.payload)
                 frames.trySend(it)
             }
         }
@@ -875,7 +877,6 @@ object BikeBle {
         val batteryPct: Int,
         val charging: Boolean,
         val assist: String,
-        val hrAssist: Boolean,
         val tempA: Float,
         val tempB: Float,
         val lat: Double?,
@@ -888,7 +889,21 @@ object BikeBle {
          * charging. The bike reports 60 as its lowest value while charging, also at the limit.
          */
         val chargeLeftS: Int = 0,
+        /** Charging power (57/0b), probably W; null when not charging or not known. */
+        val chargeW: Int? = null,
+        /** Battery health, %; null when the bike does not send it. */
+        val batteryHealth: Int? = null,
+        val chargeCycles: Int? = null,
+        /** A heart rate monitor is connected to the bike; null when the bike does not send it. No live message is known to contain the heart rate itself. */
+        val heartRateMonitor: Boolean? = null,
+        /** The bike's own range estimates, probably km; empty when it sends none. */
+        val ranges: List<Range> = emptyList(),
+        /** The drive unit's odometer (57/12), m; null when not read. */
+        val odometerM: Long? = null,
     )
+
+    /** The bike's range estimate in one assist mode: with the charge it has now, and with a full battery. */
+    data class Range(val mode: String, val nowKm: Int, val fullKm: Int)
 
     private val ASSIST = mapOf(0 to "Off", 1 to "Eco", 2 to "Trail", 3 to "Turbo", 4 to "Auto", 5 to "Boost")
 
@@ -898,11 +913,16 @@ object BikeBle {
         // Longitude and latitude as doubles at bytes 2 and 10; -361 = none yet.
         val lon = bb.getDouble(2).takeIf { it in -180.0..180.0 && it != 0.0 }
         val lat = bb.getDouble(10).takeIf { it in -90.0..90.0 && it != 0.0 }
+        fun u16(i: Int) = bb.getShort(i).toInt() and 0xFFFF
+        val full = p.size >= 66
+        val health = if (full) (p[55].toInt() and 0xFF).takeIf { it in 1..100 } else null
+        val ranges = if (!full) emptyList() else listOf("Eco", "Trail", "Turbo", "Auto").mapIndexed { n, mode ->
+            Range(mode, nowKm = u16(33 + n * 4), fullKm = u16(31 + n * 4))
+        }
         return Live(
             batteryPct = p[0].toInt() and 0xFF,
             charging = p[1].toInt() != 0,
             assist = ASSIST[p[57].toInt() and 0xFF] ?: "mode ${p[57].toInt() and 0xFF}",
-            hrAssist = (p[14].toInt() and 1) == 1,
             tempA = bb.getFloat(47),
             tempB = bb.getFloat(51),
             lat = if (lat != null && lon != null) lat else null,
@@ -910,7 +930,30 @@ object BikeBle {
             // Byte 61 is the ride recording state, not the charger. No byte is known to show a
             // charger that is connected but not charging (docs/FINDINGS.md §2).
             chargeLeftS = if (p.size > 59) (p[58].toInt() and 0xFF) or ((p[59].toInt() and 0xFF) shl 8) else 0,
+            batteryHealth = health,
+            // Without a health value the count cannot be told apart from "not sent".
+            chargeCycles = if (health != null) u16(64) else null,
+            heartRateMonitor = if (full) (p[25].toInt() shr 4) and 1 == 1 else null,
+            ranges = ranges.takeIf { l -> l.all { it.fullKm > 0 && it.nowKm <= it.fullKm } } ?: emptyList(),
         )
+    }
+
+    /** Charging power, W, from a charging message (57/0b); null when not charging. */
+    fun parseChargeW(p: ByteArray): Int? {
+        if (p.size < 7 || p[6].toInt() != 1) return null
+        return ((p[1].toInt() and 0xFF) or ((p[2].toInt() and 0xFF) shl 8)).takeIf { it > 0 }
+    }
+
+    /** The odometer, m, from the answer to 57/12. */
+    fun parseOdometerM(p: ByteArray): Long? = if (p.size >= 5 && p[0].toInt() == 0) u32(p, 1).takeIf { it > 0 } else null
+
+    /** Reads the drive unit's odometer, m; null when it does not answer. */
+    private suspend fun readOdometer(s: Session): Long? = try {
+        parseOdometerM(s.request(0x57, 0x12, byteArrayOf(0x00), timeoutMs = 1_500, attempts = 1).payload)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
     }
 
     /** Reads the bike's max charge limit % (57/07 sub 26 from 0x0b), or null on timeout/error. */
@@ -1035,6 +1078,8 @@ object BikeBle {
             try {
                 var limit: Int? = null
                 var limitAt = 0L
+                var odometer: Long? = null
+                var odometerAt = 0L
                 // With the bike off its always-on part (0x27) still sends a
                 // heartbeat every second, so go by the time since the last
                 // status push, not by silence.
@@ -1072,7 +1117,13 @@ object BikeBle {
                             limit = readChargeLimit(s, attempts = 1) ?: limit
                             limitAt = System.currentTimeMillis()
                         }
-                        onState(State(Reach.ON, live.copy(chargeLimit = limit)))
+                        if (System.currentTimeMillis() - odometerAt > 30_000) {
+                            odometer = readOdometer(s) ?: odometer
+                            odometerAt = System.currentTimeMillis()
+                        }
+                        onState(State(Reach.ON, live.copy(
+                            chargeLimit = limit, chargeW = if (live.charging) s.chargeW else null, odometerM = odometer,
+                        )))
                     } finally {
                         synchronized(sessionLock) { if (watcherOn === s) watcherOn = null }
                     }

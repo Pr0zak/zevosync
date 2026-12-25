@@ -196,15 +196,18 @@ class BikeModel internal constructor(
         get() {
             val st = state
             return if (DemoFlags.plugged) {
-                (st?.live ?: BikeBle.Live(prefs.lastLiveBattery.coerceAtLeast(0), false, "Off", false, 25f, 24f, null, null))
+                (st?.live ?: BikeBle.Live(prefs.lastLiveBattery.coerceAtLeast(0), false, "Off", 25f, 24f, null, null))
                     .copy(charging = false, chargeLeftS = 0, chargeLimit = 80)
                     .let { if (DemoFlags.battery >= 0) it.copy(batteryPct = DemoFlags.battery) else it }
             } else if (DemoFlags.charging) {
-                val demo = (st?.live ?: BikeBle.Live(prefs.lastLiveBattery.coerceAtLeast(0), true, "Off", false, 25f, 24f, null, null))
-                    .copy(charging = true, chargeLeftS = 1_500, chargeLimit = 80)
+                val demo = (st?.live ?: BikeBle.Live(prefs.lastLiveBattery.coerceAtLeast(0), true, "Off", 25f, 24f, null, null))
+                    .copy(charging = true, chargeLeftS = 1_500, chargeLimit = 80, chargeW = 412)
                 if (DemoFlags.battery >= 0) demo.copy(batteryPct = DemoFlags.battery) else demo
             } else if (DemoFlags.discharging) {
-                BikeBle.Live(DemoFlags.battery.coerceAtLeast(0), false, "Trail", false, 31f, 38f, null, null, chargeLimit = 80)
+                BikeBle.Live(DemoFlags.battery.coerceAtLeast(0), false, "Trail", 31f, 38f, null, null, chargeLimit = 80,
+                    batteryHealth = 98, chargeCycles = 31, heartRateMonitor = true, odometerM = 1_234_567,
+                    ranges = listOf("Eco" to 126, "Trail" to 82, "Turbo" to 73, "Auto" to 99)
+                        .map { (mode, km) -> BikeBle.Range(mode, km * DemoFlags.battery.coerceAtLeast(0) / 100, km) })
             } else st?.live
         }
 

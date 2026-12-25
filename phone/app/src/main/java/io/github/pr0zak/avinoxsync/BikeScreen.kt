@@ -76,7 +76,8 @@ fun BikeScreen(m: BikeModel, onLive: () -> Unit, onSuspension: () -> Unit) {
             val last = latest?.optJSONObject("last_ride")
             Panel {
                 Lbl("Drive unit odometer")
-                val odo = latest?.doubleOrNull("odometer_km")
+                // From the bike while it is on; from the last ride otherwise.
+                val odo = m.live?.odometerM?.let { it / 1000.0 } ?: latest?.doubleOrNull("odometer_km")
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(odo?.let { "%,.1f".format(Units.dist(it)) } ?: "—", style = AvxType.num(44, FontWeight.Bold), color = c.ink)
                     Text(" ${Units.distUnit}", fontSize = 15.sp, color = c.ink2, modifier = Modifier.padding(bottom = 8.dp))
@@ -88,6 +89,7 @@ fun BikeScreen(m: BikeModel, onLive: () -> Unit, onSuspension: () -> Unit) {
                     add(Triple("Paired as", name ?: "No paired bike", null))
                     last?.intOrNull("battery_end")?.let { add(Triple("Battery at last ride end", "$it%", if (it <= 20) c.crit else null)) }
                     m.live?.let { add(Triple("Battery now", "${it.batteryPct}%", c.accent)) }
+                    m.live?.heartRateMonitor?.let { add(Triple("Heart rate monitor", if (it) "Connected" else "Not connected", null)) }
                     m.rides?.let { add(Triple("Rides stored", "${it.size}", null)) }
                 }
                 rows.forEachIndexed { i, (k, v, col) ->
@@ -99,10 +101,46 @@ fun BikeScreen(m: BikeModel, onLive: () -> Unit, onSuspension: () -> Unit) {
                 }
             }
 
+            m.live?.let { BatteryCard(it) }
+
             SuspensionCard(m.suspension, onSuspension)
 
             HoldPower(m)
             Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+/** Battery health and charge cycles, and the bike's own range estimate in each assist mode. Only while the bike is on. */
+@Composable
+private fun BatteryCard(l: BikeBle.Live) {
+    val c = Avx.c
+    if (l.batteryHealth == null && l.ranges.isEmpty()) return
+    Panel {
+        if (l.batteryHealth != null) {
+            Row(Modifier.fillMaxWidth()) {
+                Column(Modifier.weight(1f)) {
+                    Lbl("Battery health")
+                    Num("${l.batteryHealth}", 28, unit = "%")
+                }
+                if (l.chargeCycles != null) Column(Modifier.weight(1f)) {
+                    Lbl("Charge cycles")
+                    Num("${l.chargeCycles}", 28)
+                }
+            }
+        }
+        if (l.ranges.isNotEmpty()) {
+            if (l.batteryHealth != null) Box(Modifier.padding(vertical = 10.dp).fillMaxWidth().height(1.dp).background(c.line))
+            Lbl("Range estimate from the bike")
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                l.ranges.forEach { r ->
+                    Column(Modifier.weight(1f)) {
+                        Text(r.mode, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AssistColors.of(r.mode))
+                        Num("%.0f".format(Units.dist(r.nowKm.toDouble())), 24, unit = Units.distUnit)
+                        Text("Full: %.0f".format(Units.dist(r.fullKm.toDouble())), fontSize = 11.5.sp, color = c.ink2)
+                    }
+                }
+            }
         }
     }
 }

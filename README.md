@@ -55,12 +55,13 @@ The dashboard address and passcode shown are examples.
 ## What it does
 
 - **Home and Rides:** live status over Bluetooth (battery level, range
-  estimate, assist mode, temperatures, charging) and the max charge limit, the
+  estimate, assist mode, temperatures, charging state and power) and the max charge limit, the
   newest ride, miles per week, and a ride list. Each ride has a map colored by speed,
   assist level, gear, heart-rate zone, elevation or battery drain, synced charts,
   assist time and battery use per stretch.
 - **Bike:** a Live ride screen (speed, gear, assist mode, battery, cadence, power
-  and torque from the bike while riding), drive unit odometer, the suspension setup,
+  and torque from the bike while riding), drive unit odometer, battery health, charge
+  cycles, the bike's range estimate in each assist mode, the suspension setup,
   power on and off, and two home-screen widgets.
 - **Suspension:** setup notes for the fork and shock, sag, profiles, and Ask AI
   for suggested changes (with Gemini Nano on phones that have it, or Claude

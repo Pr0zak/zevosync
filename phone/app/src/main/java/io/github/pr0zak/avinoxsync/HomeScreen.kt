@@ -146,10 +146,11 @@ fun HomeScreen(
 // ---------------------------------------------------------------- battery
 
 /** The bike's lowest value while charging is 60 s, which it also sends at the limit, so no time is shown for it. */
-internal fun chargingText(leftS: Int): String {
-    if (leftS <= 60) return "Charging"
+internal fun chargingText(leftS: Int, watts: Int? = null): String {
+    val head = if (watts != null) "Charging at $watts W" else "Charging"
+    if (leftS <= 60) return head
     val min = (leftS + 30) / 60
-    return if (min < 60) "Charging · $min min left" else "Charging · ${min / 60} h ${min % 60} min left"
+    return if (min < 60) "$head · $min min left" else "$head · ${min / 60} h ${min % 60} min left"
 }
 
 /** The battery level's color, blending smoothly: green above 45%, to amber by 30%, to red by 15%. */
@@ -228,7 +229,7 @@ private fun BatteryHero(m: BikeModel) {
             Cells(pct, level, charging, draining, live?.chargeLimit, Modifier.padding(top = 10.dp, bottom = 8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val (note, noteCol) = when {
-                    charging -> chargingText(live?.chargeLeftS ?: 0) to ChargeGreen
+                    charging -> chargingText(live?.chargeLeftS ?: 0, live?.chargeW) to ChargeGreen
                     atLimit -> "At or above max charge ($limit%)" to c.accent
                     pct == null -> "" to c.mute
                     pct <= 20 -> "Battery very low" to c.crit
