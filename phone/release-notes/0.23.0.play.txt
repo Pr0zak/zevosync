@@ -1,0 +1,6 @@
+• The Bike tab shows battery health, charge cycles and the bike's range estimate for each assist mode.
+• The odometer updates while the bike is on.
+• The Bike tab shows whether a heart rate monitor is connected to the bike.
+• The battery card shows the charging power in watts.
+• New Live ride screen on the Bike tab: speed, gear, assist mode, battery, cadence, power and torque from the bike while riding.
+• Rides show the gears used.
