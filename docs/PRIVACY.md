@@ -1,6 +1,6 @@
 # ZevoSync privacy policy
 
-Last updated: 29 December 2026
+Last updated: 30 December 2026
 
 ZevoSync is a free, open-source Android app that downloads rides from an
 e-bike with the DJI Avinox drive unit over Bluetooth and keeps them on your
@@ -44,6 +44,7 @@ the update check:
 | Ask AI with Claude | Your suspension setup and the riding conditions you describe | Anthropic, using your own API key ([their privacy policy](https://www.anthropic.com/legal/privacy)) |
 | Health server | Every ride: its numbers, the route, heart rate and the values during the ride, and the bike's serial number | A server address you enter |
 | Home Assistant | Battery level and health, range, charging, charge limit and cycles, odometer, the bike's serial number, the last ride's start time, distance, time, climb, speed, cadence, battery use, heart rate, power, energy and time in each mode, and every ride's start time, distance, climb and moving time; no location | The Home Assistant you connect to |
+| MQTT | The same values as for Home Assistant, but only totals instead of every ride, and without the serial number; no location | The MQTT server address you enter |
 | Finding Home Assistant | A search on your Wi-Fi for its address, for 15 seconds when you open Settings while it is not connected | Devices on your local network |
 | Share log | The app's log with the serial, the bike's name, addresses, folder names, locations, keys and dates removed; you see it first | Wherever you save, copy or share it |
 | Share report (Debug data page) | The values the bike sends, without locations or the serial; you see it first | Wherever you save, copy or share it |

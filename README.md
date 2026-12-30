@@ -100,7 +100,10 @@ The dashboard address and passcode shown are examples.
   or shared as the bike's own file.
 - **Integrations:** each ride can go to a health server (a self-hosted health
   tracker) after a sync. [Home Assistant](#works-with) can show the bike's battery, range, charging,
-  odometer and the last ride as sensors. Health Connect, Strava, Intervals.icu and a webhook are planned.
+  odometer and the last ride as sensors. The same values can go to an MQTT server, for
+  FHEM, openHAB, Node-RED and others: one retained topic per value, such as
+  `zevosync/status/battery_pct`, with the names from the integration's
+  [FORMAT.md](https://github.com/Pr0zak/ha-avinox/blob/main/docs/FORMAT.md). Health Connect, Strava, Intervals.icu and a webhook are planned.
 - **Diagnostics:** the app log, and a Debug data page (off by default) with the
   values in the bike's Bluetooth messages. Both can be saved as a file, copied as
   text or shared, without the serial number or locations.
