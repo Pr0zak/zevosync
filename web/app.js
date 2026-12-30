@@ -1658,7 +1658,8 @@ function insightPoint(p, onClick) {
       el("div", { class: "keys" }, key("var(--you)", `Pedaling ${p.split}%`), key("var(--motor)", `Motor ${100 - p.split}%`)));
   }
   return el("button", { type: "button", class: "insight", "data-key": p.key, "aria-pressed": "false", title: "Show in the charts and on the map", onclick: onClick },
-    el("b", { text: p.title }), p.sub ? el("span", { class: "isub", text: p.sub }) : null, p.note ? el("span", { class: "note", text: p.note }) : null, ...body);
+    el("b", { text: p.title }), p.sub ? el("span", { class: "isub", text: p.sub }) : null, p.note ? el("span", { class: "note", text: p.note }) : null, ...body,
+    p.bright && p.spans.length ? el("span", { class: "bright", text: `Bright: ${p.bright}. Click again to clear.` }) : null);
 }
 
 // ---------- trends ----------

@@ -60,8 +60,21 @@ class InsightsTest {
         })
         assertEquals(0.25, m.figures.lowCadence!!, 1e-9)
         assertEquals(1 / 3.0, m.figures.riderShare!!, 1e-9)
-        assertEquals(listOf(1_000_000L..1_000_049L), m.slowClimbs)
+        assertEquals(emptyList<LongRange>(), m.slowClimbs) // a quarter of the climb is not most of it
         assertNull(Insights.measure(ride(600) { _, s -> s }).figures.lowCadence)
+    }
+
+    @Test fun slow_climbs_are_whole_climbs_that_were_mostly_slow() {
+        val m = Insights.measure(ride(600) { i, s ->
+            when (i) {
+                in 0..99 -> s.copy(gradientPct = 5.0, cadence = if (i % 3 == 0) 80.0 else 50.0) // slow for two thirds, in short parts
+                in 200..299 -> s.copy(gradientPct = 5.0, cadence = if (i % 3 == 0) 50.0 else 80.0) // slow for one third
+                in 400..408 -> s.copy(gradientPct = 5.0, cadence = 50.0) // too short to see
+                in 500..539 -> s.copy(gradientPct = if (i in 515..525) 0.0 else 5.0, cadence = 50.0) // one climb with a flat part
+                else -> s
+            }
+        })
+        assertEquals(listOf(1_000_000L..1_000_099L, 1_000_500L..1_000_539L), m.slowClimbs)
     }
 
     @Test fun assist_modes_are_compared_on_the_same_gradients() {

@@ -123,6 +123,8 @@ internal fun RideInsightsCard(points: List<JSONObject>, t: List<Long>, picked: S
                 p.optJSONObject("band")?.let { Band(it, on) }
                 p.optJSONArray("bars")?.let { Bars(it.objects(), on) }
                 if (p.has("split")) Split(p.getInt("split"))
+                val bright = p.optString("bright").takeIf { on && it.isNotEmpty() && p.getJSONArray("spans").length() > 0 }
+                if (bright != null) Text("Bright: $bright. Tap again to clear.", fontSize = 12.5.sp, color = c.ink2, modifier = Modifier.padding(top = 8.dp))
             }
         }
     }

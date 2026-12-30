@@ -342,6 +342,8 @@ table.ridetbl tr.msub td.mname { font: 600 13px var(--f-body); }
 .insight:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .insight > b { font: 600 15px/1.3 var(--f-body); }
 .insight .note { margin-top: 2px; }
+.insight .bright { display: none; margin-top: 8px; font-size: 12.5px; color: var(--ink2); }
+.insight[aria-pressed="true"] .bright { display: block; }
 .band { position: relative; height: 6px; border-radius: 3px; background: var(--line); margin: 16px 0 10px; }
 .band i { position: absolute; }
 .band .usual { top: 0; bottom: 0; border-radius: 3px; background: var(--mute); opacity: .75; }

@@ -375,7 +375,7 @@ fun RideScreen(id: Int, onBack: () -> Unit) {
                         when (pick?.chart) {
                             "drain" -> { series = Series.DRAIN; if (MapMode.DRAIN in d.modes) mode = MapMode.DRAIN }
                             "hr" -> { series = Series.HEART; if (MapMode.HR in d.modes) mode = MapMode.HR }
-                            "cadence" -> series = Series.CADENCE
+                            "cadence" -> { series = Series.CADENCE; if (MapMode.ELEVATION in d.modes) mode = MapMode.ELEVATION }
                             "power", "assist" -> { series = Series.POWER; if (MapMode.ASSIST in d.modes) mode = MapMode.ASSIST }
                         }
                     }

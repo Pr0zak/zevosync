@@ -88,7 +88,7 @@ object Insights {
                 riderShare = if (enough && both > 0) rider / both else null,
                 lowCadence = if (enough) slow.size.toDouble() / climbing.size else null,
             ),
-            modes(s), best.map { it?.second }, spans(climbing), spans(slow), spans(effort),
+            modes(s), best.map { it?.second }, spans(climbing), slowClimbs(climbing), spans(effort),
         )
     }
 
@@ -160,15 +160,21 @@ object Insights {
         return out
     }
 
-    /** The times of [s] as stretches; ones less than 10 s apart are one, ones under 5 s are left out. */
-    private fun spans(s: List<Sample>): List<LongRange> {
+    /** The times of [s] as stretches; ones up to [gap] s apart are one, ones under [min] s are left out. */
+    private fun spans(s: List<Sample>, gap: Int = 10, min: Int = 5): List<LongRange> {
         val out = ArrayList<LongRange>()
         for (x in s) {
             val t = x.timestamp!!
             val last = out.lastOrNull()
-            if (last != null && t - last.last <= 10) out[out.lastIndex] = last.first..t else out.add(t..t)
+            if (last != null && t - last.last <= gap) out[out.lastIndex] = last.first..t else out.add(t..t)
         }
-        return out.filter { it.last - it.first >= 5 }
+        return out.filter { it.last - it.first >= min }
+    }
+
+    /** Whole climbs with more than half of the pedaling below 60 rpm: every slow moment on its own gives too many short parts to see. */
+    private fun slowClimbs(climbing: List<Sample>) = spans(climbing, gap = 15, min = 15).filter { climb ->
+        val s = climbing.filter { it.timestamp!! in climb }
+        s.count { it.cadence < 60 } * 2 > s.size
     }
 
     // ------------------------------------------------------------ usual
@@ -237,14 +243,14 @@ object Insights {
         }
         range(m.figures.lowCadence, 100) { it.lowCadence }?.takeIf { it.third > 0 }?.let { (v, r, score) ->
             out += score to point("cadence", "Slow pedaling for $v% of climbing", "Below 60 rpm, usually ${span(r)}%", "cadence", m.slowClimbs,
-                "band" to band(v, r, 0, 100, "gear"))
+                "band" to band(v, r, 0, 100, "gear"), "bright" to "climbs mostly below 60 rpm")
         }
         range(m.figures.riderShare, 100) { it.riderShare }?.takeIf { it.third > 0 }?.let { (v, r, score) ->
-            out += score to point("share", "${split(v)} on climbs", "Pedaling is usually ${span(r)}%", "power", m.climbs, "split" to v)
+            out += score to point("share", "${split(v)} on climbs", "Pedaling is usually ${span(r)}%", "power", m.climbs, "split" to v, "bright" to "climbs")
         }
         range(m.figures.effortHr, 1) { it.effortHr }?.takeIf { it.third > 0 }?.let { (v, r, score) ->
             out += score to point("heart", "Heart rate $v bpm, usually ${span(r)}", "During moderate pedaling, 80–140 W", "hr", m.effort,
-                "band" to band(v, r, minOf(v, r.first) - 20, maxOf(v, r.last) + 20, "hr"))
+                "band" to band(v, r, minOf(v, r.first) - 20, maxOf(v, r.last) + 20, "hr"), "bright" to "pedaling at 80–140 W")
         }
         bestPoint(me, m, before)?.let(out::add)
         m.modes?.let { x ->
@@ -253,7 +259,7 @@ object Insights {
             val unit = if (metric) "Wh/km" else "Wh/mi"
             if (more >= 15) out += 0.5 to point("modes", "${modeName(x.high)} used $more% more motor energy than ${modeName(x.low)}",
                 "Per ${if (metric) "km" else "mile"}, on similar climbs", "assist", m.climbs,
-                "bars" to listOf(bar(modeName(x.low), x.lowWhPerKm * per, unit, "assist${x.low}"), bar(modeName(x.high), x.highWhPerKm * per, unit, "assist${x.high}")))
+                "bars" to listOf(bar(modeName(x.low), x.lowWhPerKm * per, unit, "assist${x.low}"), bar(modeName(x.high), x.highWhPerKm * per, unit, "assist${x.high}")), "bright" to "climbs")
         }
         val battery = out.firstOrNull { it.second["key"] == "battery" }
         val rest = out.filter { it !== battery }.sortedByDescending { it.first }.take(if (battery == null) 3 else 2)
@@ -291,7 +297,7 @@ object Insights {
         val old = recent.mapNotNull { it.figures.best[i] }.max()
         val now = m.figures.best[i]!!
         return 1.5 + (now / old - 1) * 10 to point("best", "Highest ${BEST_NAME[i]} pedaling power in 90 days", "", "power", listOfNotNull(m.bestAt[i]),
-            "bars" to listOf(bar("This ride", now, "W", "you"), bar("Previous best", old, "W", "mute")))
+            "bars" to listOf(bar("This ride", now, "W", "you"), bar("Previous best", old, "W", "mute")), "bright" to "the ${BEST_NAME[i]} best")
     }
 
     /** How far [v] is outside [r], in halves of its width; 0 inside. */
@@ -311,7 +317,7 @@ object Insights {
     private fun bar(label: String, v: Double, unit: String, color: String) =
         linkedMapOf("label" to label, "value" to v.roundToInt(), "unit" to unit, "color" to color)
 
-    /** [chart] is the channel the point is about, [at] when in the ride it was. */
+    /** [chart] is the channel the point is about, [at] when in the ride it was; `bright` says what those parts are. */
     private fun point(key: String, title: String, sub: String, chart: String, at: List<LongRange>, vararg more: Pair<String, Any?>) =
         linkedMapOf<String, Any?>("key" to key, "title" to title, "sub" to sub, "chart" to chart, "spans" to at.map { listOf(it.first, it.last) })
             .also { it.putAll(more) }
