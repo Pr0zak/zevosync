@@ -1121,8 +1121,8 @@ async function renderRide(id) {
     sub("Heart rate", r.avg_heart_rate != null ? `${num(r.avg_heart_rate)} bpm` : "—", r.max_heart_rate ? `(max ${r.max_heart_rate})` : null),
     sub("Cadence", r.avg_cadence == null ? "—" : `${num(r.avg_cadence)} rpm`, null),
     sub("Rider energy", r.rider_energy_kj == null ? "—" : `${num(r.rider_energy_kj)} kJ`, null),
-    tempAvg == null ? sub("Drive unit", "—", null)
-      : sub("Drive unit", `${temp(tempAvg)} ${tempUnit()}`, "average"));
+    tempAvg == null ? sub("Temperature", "—", null)
+      : sub("Temperature", `${temp(tempAvg)} ${tempUnit()}`, "average"));
 
   // Map column: the map with a readout of the cursor moment, then the route colour modes.
   const mapBox = el("div", { id: "map", role: "img", "aria-label": "Ride route map" });
@@ -1174,7 +1174,7 @@ async function renderRide(id) {
     { key: "drain", name: "Battery drain", unit: drainUnit, sub: "over 3% steps", series: [{ data: drainS, color: css("--drain"), fill: true }],
       skip: !has(drainS), empty: "No battery steps to measure on this ride.",
       read: (i) => fx(drainS[i], 1), idle: [num(perUnit(r.battery_pct_per_km), 1), "whole ride"] },
-    { key: "temp", name: "Temp", unit: tempUnit(), sub: "drive unit", series: [{ data: tempS, color: css("--warn") }],
+    { key: "temp", name: "Temp", unit: tempUnit(), sub: "bike sensor", series: [{ data: tempS, color: css("--warn") }],
       skip: !has(S.temperature_c), empty: "No temperature readings on this ride.", read: (i) => fx(tempS[i]), idle: [temp(tempAvg), "avg"] },
   ];
   const stack = el("div", { class: "card stack" });
@@ -1817,7 +1817,7 @@ async function renderData() {
         el("li", { text: "Each ride also stores its start and end time, total climb and descent, and the drive-unit serial." }),
         el("li", { text: "Battery and odometer are a snapshot at the end of each ride. The bike's live state between rides is not in these files." }),
         el("li", { text: "Also in the files but not shown: motion-sensor axes, air pressure, total torque/power and a per-sample counter." }),
-        el("li", { text: "Not in the files: battery temperature (only live over Bluetooth), battery capacity in Wh, error codes, or anything from the Avinox cloud." })))));
+        el("li", { text: "Not in the files: drive unit and battery temperature (only live over Bluetooth), battery capacity in Wh, error codes, or anything from the Avinox cloud." })))));
 }
 
 // ---------- router ----------

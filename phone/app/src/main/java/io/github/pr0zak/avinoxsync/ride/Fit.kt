@@ -18,8 +18,8 @@ import kotlin.math.roundToLong
  * The bike's serial number is never written; file_id.serial_number is the
  * ride id, so exporting the same ride again gives the same file.
  *
- * The bike's temperature reading is the drive unit's, not the air's, so it is
- * left out: Garmin Connect shows the record temperature as air temperature.
+ * The temperature in the ride file is not known to be the air's, so it is left
+ * out: Garmin Connect shows the record temperature as air temperature.
  */
 object Fit {
 

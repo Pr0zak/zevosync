@@ -179,7 +179,7 @@ internal enum class MapMode(val label: String) { SPEED("Speed"), ASSIST("Assist"
 /** The charts the chip row switches between. */
 private enum class Series(val label: String) {
     POWER("Power"), SPEED("Speed"), HEART("Heart rate"), ALTITUDE("Elevation"),
-    CADENCE("Cadence"), GEAR("Gear"), BATTERY("Battery"), DRAIN("Battery drain"), TEMP("Drive unit"),
+    CADENCE("Cadence"), GEAR("Gear"), BATTERY("Battery"), DRAIN("Battery drain"), TEMP("Temperature"),
 }
 
 private fun zoneOf(bpm: Float?, bounds: List<Int>): Int? {
@@ -415,7 +415,7 @@ fun RideScreen(id: Int, onBack: () -> Unit) {
                         Series.BATTERY -> Chart("Battery", "%", d.battery, d, sel, pick, marks = marks, color = c.accent)
                         Series.DRAIN -> Chart("Battery drain", "%/${Units.distUnit}", d.drain, d, sel, pick, marks = marks, color = drainColor, fill = true, digits = 1,
                             summary = perMi?.let { "whole ride %.1f %%/%s".format(it, Units.distUnit) })
-                        Series.TEMP -> Chart("Drive unit temperature", Units.tempUnit, d.temp, d, sel, pick, marks = marks, color = c.warn, zero = false)
+                        Series.TEMP -> Chart("Temperature", Units.tempUnit, d.temp, d, sel, pick, marks = marks, color = c.warn, zero = false)
                     }
                 }
                 if (d.n < 2 || MapMode.ELEVATION !in d.modes) AssistRibbon(r, d)
