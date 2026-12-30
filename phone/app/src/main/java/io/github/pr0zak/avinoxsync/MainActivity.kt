@@ -44,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -66,7 +68,8 @@ class MainActivity : ComponentActivity() {
         // Debug builds: `am start -n <pkg>/.MainActivity --ez sync true`
         // runs a sync without touching the screen.
         debugSync(intent)
-        openRide = intent?.getIntExtra(RideNotice.EXTRA_RIDE, -1)?.takeIf { it > 0 }
+        // Only when it is opened: turning the phone creates it again with the same intent.
+        if (savedInstanceState == null) openRide = intent?.getIntExtra(RideNotice.EXTRA_RIDE, -1)?.takeIf { it > 0 }
 
         setContent {
             AvinoxTheme {
@@ -172,6 +175,8 @@ private fun AppNav(openRide: Int? = null, onOpened: () -> Unit = {}) {
     BikeDialogs(m)
     val c = Avx.c
 
+    // A detail screen replaces the tabs; this keeps their scroll positions and choices until it closes.
+    val tabs = rememberSaveableStateHolder()
     val top = stack.lastOrNull()
     if (top != null) {
         Box(Modifier.fillMaxSize()) {
@@ -180,63 +185,67 @@ private fun AppNav(openRide: Int? = null, onOpened: () -> Unit = {}) {
                 top == "live" -> LiveRideScreen(onBack = pop)
                 top == "bikedata" -> BikeDataScreen(onBack = pop)
                 top.startsWith("ride:") -> Box(Modifier.fillMaxSize().background(c.app).systemBarsPadding()) {
-                    RideScreen(top.removePrefix("ride:").toInt(), onBack = pop)
+                    // A notification can open another ride from here: nothing of this one stays.
+                    androidx.compose.runtime.key(top) { RideScreen(top.removePrefix("ride:").toInt(), onBack = pop) }
                 }
             }
             SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).systemBarsPadding())
         }
         return
     }
-    Scaffold(
-        containerColor = c.app,
-        contentWindowInsets = WindowInsets(0),
-        snackbarHost = { SnackbarHost(snack) },
-        bottomBar = {
-            Column {
-                Box(Modifier.fillMaxWidth().height(1.dp).background(c.line))
-                NavigationBar(containerColor = c.app, tonalElevation = 0.dp) {
-                    Tab.entries.forEach { t ->
-                        NavigationBarItem(
-                            selected = tab == t,
-                            onClick = { tab = t },
-                            // Material's pill highlight is replaced by the app's rounded square.
-                            icon = {
-                                Box(
-                                    Modifier.clip(AvxButtonShape).background(if (tab == t) c.accentSoft else Color.Transparent)
-                                        .padding(horizontal = 20.dp, vertical = 4.dp),
-                                ) { Icon(if (tab == t) t.on else t.off, null) }
-                            },
-                            label = { Text(t.label, fontSize = 11.sp, fontWeight = if (tab == t) FontWeight.SemiBold else FontWeight.Medium) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = c.accent, selectedTextColor = c.accent, indicatorColor = Color.Transparent,
-                                unselectedIconColor = c.mute, unselectedTextColor = c.mute,
-                            ),
-                        )
+    tabs.SaveableStateProvider("tabs") {
+        Scaffold(
+            containerColor = c.app,
+            contentWindowInsets = WindowInsets(0),
+            snackbarHost = { SnackbarHost(snack) },
+            bottomBar = {
+                Column {
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(c.line))
+                    NavigationBar(containerColor = c.app, tonalElevation = 0.dp) {
+                        Tab.entries.forEach { t ->
+                            NavigationBarItem(
+                                selected = tab == t,
+                                onClick = { tab = t },
+                                // Material's pill highlight is replaced by the app's rounded square.
+                                icon = {
+                                    Box(
+                                        Modifier.clip(AvxButtonShape).background(if (tab == t) c.accentSoft else Color.Transparent)
+                                            .padding(horizontal = 20.dp, vertical = 4.dp),
+                                    ) { Icon(if (tab == t) t.on else t.off, null) }
+                                },
+                                label = { Text(t.label, fontSize = 11.sp, fontWeight = if (tab == t) FontWeight.SemiBold else FontWeight.Medium) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = c.accent, selectedTextColor = c.accent, indicatorColor = Color.Transparent,
+                                    unselectedIconColor = c.mute, unselectedTextColor = c.mute,
+                                ),
+                            )
+                        }
                     }
                 }
+            },
+        ) { pad ->
+            // Swipe left and right between the tabs; the bottom bar and the pager stay in step.
+            val pager = rememberPagerState(initialPage = tab.ordinal) { Tab.entries.size }
+            LaunchedEffect(tab) { if (pager.currentPage != tab.ordinal) pager.animateScrollToPage(tab.ordinal) }
+            LaunchedEffect(pager) {
+                // Not the first value: a page kept from before must not undo a tab chosen since.
+                snapshotFlow { pager.settledPage }.drop(1).collect { tab = Tab.entries[it] }
             }
-        },
-    ) { pad ->
-        // Swipe left and right between the tabs; the bottom bar and the pager stay in step.
-        val pager = rememberPagerState(initialPage = tab.ordinal) { Tab.entries.size }
-        LaunchedEffect(tab) { if (pager.currentPage != tab.ordinal) pager.animateScrollToPage(tab.ordinal) }
-        LaunchedEffect(pager) {
-            snapshotFlow { pager.settledPage }.collect { tab = Tab.entries[it] }
-        }
-        HorizontalPager(pager, Modifier.padding(pad).fillMaxSize(), beyondViewportPageCount = 1, key = { Tab.entries[it].name }) { page ->
-            when (Tab.entries[page]) {
-                Tab.HOME -> Box(Modifier.fillMaxSize().statusBarsPadding()) {
-                    HomeScreen(
-                        m,
-                        onRides = { tab = Tab.RIDES },
-                        onRide = { push("ride:$it") },
-                        onSuspension = { push("suspension") },
-                        onSettings = { tab = Tab.SETTINGS },
-                    )
+            HorizontalPager(pager, Modifier.padding(pad).fillMaxSize(), beyondViewportPageCount = 1, key = { Tab.entries[it].name }) { page ->
+                when (Tab.entries[page]) {
+                    Tab.HOME -> Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                        HomeScreen(
+                            m,
+                            onRides = { tab = Tab.RIDES },
+                            onRide = { push("ride:$it") },
+                            onSuspension = { push("suspension") },
+                            onSettings = { tab = Tab.SETTINGS },
+                        )
+                    }
+                    Tab.RIDES -> Box(Modifier.fillMaxSize().statusBarsPadding()) { RidesScreen(m, onRide = { push("ride:$it") }) }
+                    Tab.BIKE -> Box(Modifier.fillMaxSize().statusBarsPadding()) { BikeScreen(m, onLive = { push("live") }, onSuspension = { push("suspension") }, onBikeData = { push("bikedata") }) }
+                    Tab.SETTINGS -> Box(Modifier.fillMaxSize()) { SettingsScreen(shown = pager.settledPage == Tab.SETTINGS.ordinal) }
                 }
-                Tab.RIDES -> Box(Modifier.fillMaxSize().statusBarsPadding()) { RidesScreen(m, onRide = { push("ride:$it") }) }
-                Tab.BIKE -> Box(Modifier.fillMaxSize().statusBarsPadding()) { BikeScreen(m, onLive = { push("live") }, onSuspension = { push("suspension") }, onBikeData = { push("bikedata") }) }
-                Tab.SETTINGS -> Box(Modifier.fillMaxSize()) { SettingsScreen(shown = pager.settledPage == Tab.SETTINGS.ordinal) }
             }
         }
     }
