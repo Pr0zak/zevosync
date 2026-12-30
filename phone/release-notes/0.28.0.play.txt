@@ -1,0 +1,5 @@
+Assist modes: modes made in the Avinox app show their own name and color, also on older rides. Tap a mode on the ride page to see where it was used.
+
+MQTT: send the bike's and the last ride's values to an MQTT server after each sync. Off until you set it up. No locations are sent.
+
+Fixed: "Drive unit temperature" on the ride page is now "Temperature". It is not the motor's temperature. Going back from a ride keeps the place in the ride list.
