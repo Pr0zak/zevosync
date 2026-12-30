@@ -919,12 +919,12 @@ object BikeBle {
         val ranges: List<Range> = emptyList(),
         /** The drive unit's odometer (57/12), m; null when not read. */
         val odometerM: Long? = null,
+        /** The bike's list of assist modes; null when not read. */
+        val modes: Map<Int, AssistModes.Mode>? = null,
     )
 
     /** The bike's range estimate in one assist mode: with the charge it has now, and with a full battery. */
     data class Range(val mode: String, val nowKm: Int, val fullKm: Int)
-
-    private val ASSIST = mapOf(0 to "Off", 1 to "Eco", 2 to "Trail", 3 to "Turbo", 4 to "Auto", 5 to "Boost")
 
     fun parseLive(p: ByteArray): Live? {
         if (p.size < 58) return null
@@ -941,7 +941,7 @@ object BikeBle {
         return Live(
             batteryPct = p[0].toInt() and 0xFF,
             charging = p[1].toInt() != 0,
-            assist = ASSIST[p[57].toInt() and 0xFF] ?: "mode ${p[57].toInt() and 0xFF}",
+            assist = AssistModes.name(p[57].toInt() and 0xFF),
             tempA = bb.getFloat(47),
             tempB = bb.getFloat(51),
             lat = if (lat != null && lon != null) lat else null,
@@ -1001,7 +1001,16 @@ object BikeBle {
         }
         val l = live ?: return null
         // Read when not charging too: the bike stops at the limit, and that is how a finished charge is recognised.
-        return l.copy(chargeLimit = readChargeLimit(s), chargeW = if (l.charging) s.chargeW else null)
+        return l.copy(chargeLimit = readChargeLimit(s), chargeW = if (l.charging) s.chargeW else null, modes = readModes(s))
+    }
+
+    /** Reads the bike's list of assist modes (57/07 [30]); null when it does not answer. */
+    private suspend fun readModes(s: Session): Map<Int, AssistModes.Mode>? = try {
+        AssistModes.parse(s.request(0x57, 0x07, byteArrayOf(0x30), timeoutMs = 1_500, attempts = 1).payload)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
     }
 
     enum class Reach { ON, OFF, AWAY }

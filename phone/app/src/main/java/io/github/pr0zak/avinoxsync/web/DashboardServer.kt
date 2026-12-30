@@ -3,6 +3,7 @@ package io.github.pr0zak.avinoxsync.web
 import kotlinx.coroutines.sync.withLock
 import android.content.Context
 import io.github.pr0zak.avinoxsync.AppLog
+import io.github.pr0zak.avinoxsync.AssistModes
 import io.github.pr0zak.avinoxsync.BuildConfig
 import io.github.pr0zak.avinoxsync.Prefs
 import io.github.pr0zak.avinoxsync.SecretStore
@@ -101,7 +102,7 @@ class DashboardServer(
                     call.respondRedirect("/login")
                 }
 
-                get("/api/rides") { api(call) { a -> val list = a.rides(); JSONObject().put("total", list.size).put("rides", JSONArray(list)) } }
+                get("/api/rides") { api(call) { a -> val list = a.rides(); JSONObject().put("total", list.size).put("rides", JSONArray(list)).put("assist_modes", AssistModes.forDashboard()) } }
                 get("/api/rides/{id}") {
                     val id = call.parameters["id"]?.toLongOrNull()
                     api(call) { a -> id?.let { a.ride(it) } }

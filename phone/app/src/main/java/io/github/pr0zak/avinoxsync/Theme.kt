@@ -172,11 +172,11 @@ object AssistColors {
     val Off: Color get() = tokens.assist[0]
     /** By mode name as BikeBle reports it. */
     fun of(name: String): Color = when (name) {
-        "Eco" -> of(1); "Trail" -> of(2); "Turbo" -> of(3); "Auto" -> of(4); "Boost" -> of(5); else -> of(0)
+        "Eco" -> of(1); "Trail" -> of(2); "Turbo" -> of(3); "Auto" -> of(4); "Boost" -> of(5)
+        else -> of(AssistModes.custom.entries.firstOrNull { it.value.name == name }?.key ?: 0)
     }
     /** By the level number in ride files / the bike (0 Off, 1 Eco, 2 Trail, 3 Turbo, 4 Auto, 5 Boost). */
-    fun of(level: Int?): Color = tokens.assist[if (level != null && level in 1..5) level else 0]
-    fun name(level: Int?): String = when (level) {
-        0 -> "Off"; 1 -> "Eco"; 2 -> "Trail"; 3 -> "Turbo"; 4 -> "Auto"; 5 -> "Boost"; null -> "—"; else -> "Level $level"
-    }
+    fun of(level: Int?): Color =
+        AssistModes.custom[level]?.let { Color(0xFF000000 or AssistModes.shown(it.rgb, tokens.dark).toLong()) } ?: tokens.assist[if (level != null && level in 1..5) level else 0]
+    fun name(level: Int?): String = level?.let(AssistModes::name) ?: "—"
 }

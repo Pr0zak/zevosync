@@ -93,6 +93,7 @@ object BikeSync {
         }
         // Feed live status seen during sync to the charging-complete detector.
         r.live?.let {
+            it.modes?.let { m -> AssistModes.keep(Prefs(context), m) }
             ChargeNotice.onLive(context, it)
             io.github.pr0zak.avinoxsync.integrations.HomeAssistant.onLive(context, it)
         }
