@@ -7,7 +7,7 @@ import io.github.pr0zak.avinoxsync.store.HealthPush
 /**
  * Services a ride can be sent to after a sync. Each one gets the rides
  * stored on the phone; Syncer runs every configured one after the bike
- * download. The health server and Home Assistant are built; the others are listed in Settings as
+ * download. The health server, Home Assistant and MQTT are built; the others are listed in Settings as
  * planned.
  */
 object Integrations {
@@ -17,6 +17,7 @@ object Integrations {
         // A self-hosted health tracker that accepts POST /integrations/avinox/push.
         Info("health", "Health server", "Self-hosted health tracker; gets each ride with its track and heart rate.", built = true),
         Info("home_assistant", "Home Assistant", "Shows the bike and the last ride as sensors.", built = true),
+        Info("mqtt", "MQTT", "Sends the bike's and the last ride's values to an MQTT server.", built = true),
         // TODO(integrations): Android Health Connect — write each ride as an ExerciseSession
         // with distance, heart rate and route (needs the Health Connect permissions).
         Info("health_connect", "Health Connect", "Android's shared health store, read by Google Fit and other apps.", built = false),
@@ -37,6 +38,9 @@ object Integrations {
         }
         if (HomeAssistant.connected(context)) {
             HomeAssistant.run(context)?.let { problems += "Home Assistant: $it" }
+        }
+        if (Mqtt.configured(context)) {
+            Mqtt.run(context)?.let { problems += "MQTT: $it" }
         }
         return problems
     }

@@ -213,6 +213,30 @@ class Prefs(context: Context) {
         get() = sp.getString("assist_modes", "{}") ?: "{}"
         set(v) = sp.edit().putString("assist_modes", v).apply()
 
+    /** The MQTT server (`mqtt://host:port` or `mqtts://`), or empty when values are not sent to one. */
+    var mqttUrl: String
+        get() = sp.getString("mqtt_url", "") ?: ""
+        set(v) = sp.edit().putString("mqtt_url", v).apply()
+
+    var mqttUser: String
+        get() = sp.getString("mqtt_user", "") ?: ""
+        set(v) = sp.edit().putString("mqtt_user", v).apply()
+
+    /** The first part of every topic; empty for the default. */
+    var mqttTopic: String
+        get() = sp.getString("mqtt_topic", "") ?: ""
+        set(v) = sp.edit().putString("mqtt_topic", v).apply()
+
+    /** When values last reached the MQTT server (epoch ms), 0 = never. */
+    var mqttSentAt: Long
+        get() = sp.getLong("mqtt_sent_at", 0L)
+        set(v) = sp.edit().putLong("mqtt_sent_at", v).apply()
+
+    /** Why the last send to the MQTT server failed, or empty. */
+    var mqttError: String
+        get() = sp.getString("mqtt_error", "") ?: ""
+        set(v) = sp.edit().putString("mqtt_error", v).apply()
+
     /** When the last sync finished (epoch ms), 0 = never. */
     var lastSyncAt: Long
         get() = sp.getLong("last_sync_at", 0L)

@@ -511,6 +511,8 @@ fun SettingsScreen(shown: Boolean = true, onBack: (() -> Unit)? = null) {
                 Divider()
                 HomeAssistantSettings(prefs, shown)
                 Divider()
+                MqttSettings(prefs)
+                Divider()
                 Text("Planned", style = MaterialTheme.typography.labelLarge, color = Avx.c.ink2)
                 for (i in io.github.pr0zak.avinoxsync.integrations.Integrations.ALL.filter { !it.built }) {
                     Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.Top) {

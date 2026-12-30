@@ -83,15 +83,17 @@ object AppLog {
             appendLine("Rides on the phone: ${runCatching { io.github.pr0zak.avinoxsync.store.LocalStore(context).count() }.getOrDefault(-1)}")
             appendLine("Health server set: ${if (prefs.healthUrl.isNotBlank()) "yes" else "no"}")
             appendLine("Home Assistant connected: ${if (io.github.pr0zak.avinoxsync.integrations.HomeAssistant.connected(context)) "yes" else "no"}")
+            appendLine("MQTT server set: ${if (prefs.mqttUrl.isNotBlank()) "yes" else "no"}")
             appendLine("Last sync: ${prefs.lastResult.substringAfter(" — ")}")
             appendLine("Times count from the start of each session (h:mm:ss).")
             appendLine("----")
         }
-        val urls = listOf(prefs.healthUrl, prefs.haUrl).filter { it.isNotBlank() }
+        val urls = listOf(prefs.healthUrl, prefs.haUrl, prefs.mqttUrl).filter { it.isNotBlank() }
         val exact = serials + urls + urls.mapNotNull { hostOf(it) } + listOf(
             secrets.get(SecretStore.ANTHROPIC_KEY).orEmpty(),
             secrets.get(SecretStore.HEALTH_TOKEN).orEmpty(),
             secrets.get(SecretStore.HA_WEBHOOK).orEmpty(),
+            secrets.get(SecretStore.MQTT_PASSWORD).orEmpty(),
             // A bike can have a name of its owner's choice.
             runCatching { BikeBle.bondedBike(context)?.name }.getOrNull().orEmpty(),
         )
