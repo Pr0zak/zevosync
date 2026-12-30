@@ -485,8 +485,8 @@ p{color:#f2b04c;font-size:14px;margin:10px 0 0}small{color:#9aa8a1;display:block
             listOf("heart_rate", "Heart rate", "bpm", "Only with a paired heart-rate strap."),
             listOf("battery_pct", "Battery", "%", "Battery state of charge."),
             listOf("odometer_km", "Odometer", "km", "Bike lifetime distance."),
-            listOf("temperature_c", "Drive unit temperature", "°C",
-                "Tracks the drive-unit temperature the bike reports live over Bluetooth. Battery temperature is only reported live."),
+            listOf("temperature_c", "Temperature", "°C",
+                "Updated about every 20 minutes. The bike reports the drive unit and battery temperatures only live."),
         ).map { (a, b, c, d) -> Quad(a, b, c, d) }
 
         private data class Quad(val a: String, val b: String, val c: String, val d: String)
