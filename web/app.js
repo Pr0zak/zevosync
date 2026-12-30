@@ -167,6 +167,7 @@ async function loadAll(force = false, background = false) {
     api("/api/latest", background).catch(() => null),
     api("/api/hr-zones", background).catch(() => null),
   ]);
+  setCustomModes(rides.assist_modes);
   cache = { rides: rides.rides, latest, zones };
   return cache;
 }
@@ -395,8 +396,17 @@ const ASSIST_COLOR = { 0: "var(--a0)", 1: "var(--a1)", 2: "var(--a2)", 3: "var(-
 // Mode numbers as the bike reports them over Bluetooth (captures 2-3,
 // docs/FINDINGS.md §2) and in ride files.
 const ASSIST_NAMES = { 0: "Off", 1: "Eco", 2: "Trail", 3: "Turbo", 4: "Auto", 5: "Boost" };
-const assistName = (lvl) => ASSIST_NAMES[lvl] || `Level ${lvl}`;
-const assistColor = (lvl) => ASSIST_COLOR[lvl] || "var(--a0)";
+// Modes made in the Avinox app, by number: {name, dark, light}. They come with the ride list.
+let customModes = {};
+function setCustomModes(modes) {
+  customModes = modes || {};
+  let sheet = document.getElementById("custom-modes");
+  if (!sheet) document.head.append(sheet = el("style", { id: "custom-modes" }));
+  const vars = (theme) => Object.entries(customModes).map(([n, m]) => `--a${Number(n)}: ${m[theme]};`).join(" ");
+  sheet.textContent = `:root { ${vars("dark")} } :root[data-theme="light"] { ${vars("light")} }`;
+}
+const assistName = (lvl) => ASSIST_NAMES[lvl] || customModes[lvl]?.name || `Level ${lvl}`;
+const assistColor = (lvl) => ASSIST_COLOR[lvl] || (customModes[lvl] ? `var(--a${Number(lvl)})` : "var(--a0)");
 function assistBlock(seconds, emptyText = "No moving time in this range.") {
   const rows = Object.keys(seconds || {}).filter((l) => seconds[l] > 0)
     .sort((a, b) => seconds[b] - seconds[a])
@@ -1261,7 +1271,7 @@ async function renderRide(id) {
   function routeSpec(mode) {
     if (mode === "assist") {
       const lv = (c) => css(assistColor(c).slice(4, -1));
-      const present = [...new Set(S.assist.filter((v) => v != null))].sort();
+      const present = [...new Set(S.assist.filter((v) => v != null))].sort((a, b) => a - b);
       return {
         values: S.assist, cls: (v) => (v == null ? null : v), color: lv,
         legend: () => el("ul", { class: "legend" }, present.map((v) =>

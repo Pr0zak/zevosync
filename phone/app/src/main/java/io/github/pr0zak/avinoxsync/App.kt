@@ -9,6 +9,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         Units.metric = Prefs(this).metric
+        AssistModes.load(Prefs(this))
         ThemeMode.choice = Prefs(this).theme
         AppLog.init(this)
         SecretStore(this).dropGitHubSignIn()

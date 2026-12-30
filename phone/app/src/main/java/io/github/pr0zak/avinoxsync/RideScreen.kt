@@ -311,7 +311,7 @@ fun RideScreen(id: Int, onBack: () -> Unit) {
     val mapHero: @Composable (Modifier) -> Unit = { mod ->
         Box(mod) {
             StreetMap(
-                d.lat, d.lon, d.gps, colorKey = listOf(mode, bounds, c.dark, marks),
+                d.lat, d.lon, d.gps, colorKey = listOf(mode, bounds, c.dark, marks, AssistModes.custom),
                 colorAt = { i -> if (marks.isNotEmpty() && !marked[i]) c.mute.copy(alpha = 0.35f) else if (mode == MapMode.ASSIST) AssistColors.of(d.assist.getOrNull(i)) else valueColor(d.channel(mode).getOrNull(i)) },
                 sel = sel, onSelect = { sel = it }, oneFingerPan = pinned,
                 modifier = Modifier.fillMaxSize(),
@@ -355,13 +355,13 @@ fun RideScreen(id: Int, onBack: () -> Unit) {
                     RideProfile(p, d, mode, bounds, valueColor, marks, sel, onSelect = { sel = it }, onClear = { sel = null })
                 }
                 when (mode) {
-                    MapMode.ASSIST -> ModeShares(r)
+                    MapMode.ASSIST -> ModeShares(r, d, sel) { sel = it }
                     MapMode.HR -> ZoneShares(zoneSecs, bounds, zoneColors)
                     else -> Unit
                 }
             }
             Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if ((mode == MapMode.HR && zoneSecs.isEmpty() && (hasMap || profile != null)) || (hasMap && mode == MapMode.ASSIST && profile == null)) RouteLegend(mode, bounds, zoneColors)
+                if ((mode == MapMode.HR && zoneSecs.isEmpty() && (hasMap || profile != null)) || (hasMap && mode == MapMode.ASSIST && profile == null)) RouteLegend(mode, bounds, zoneColors, d.assist)
                 StatGrid(r)
                 if (hasMap && mode == MapMode.DRAIN) Text(
                     "Battery drain per ${if (Units.metric) "km" else "mile"}, measured between the battery reading's 1% steps. Grey: before the first or after the last step.",
@@ -577,9 +577,9 @@ private fun RideProfile(
     BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 6.dp).height(170.dp)) {
         val wPx = constraints.maxWidth.toFloat()
         val pick = { x: Float -> onSelect(p.sampleAt((x / wPx).coerceIn(0f, 1f))) }
-        val colors = remember(p, mode, bounds, c.dark) {
+        val colors = remember(p, mode, bounds, c.dark, AssistModes.custom) {
             p.values.indices.map { i ->
-                if (mode == MapMode.ASSIST) c.assist[p.assist[i]?.takeIf { it in 1..5 } ?: 0] else valueColor(p.values[i])
+                if (mode == MapMode.ASSIST) AssistColors.of(p.assist[i]) else valueColor(p.values[i])
             }
         }
         // Modes and zones fill in their own color; a ramp has a new shade in nearly every step, which
@@ -666,19 +666,37 @@ private fun profileY(v: Float, lo: Float, hi: Float, height: Float, density: Flo
     return height - foot - (v - lo) / (hi - lo) * (height - foot - top)
 }
 
-/** The share of the ride and the time in each assist mode, in the profile's colors. */
+/**
+ * The share of the ride and the time in each assist mode, in the profile's colors. Tapping a mode
+ * selects where it was used: the start and end of its first stretch, then of the next ones.
+ */
 @Composable
-private fun ModeShares(r: JSONObject) {
+private fun ModeShares(r: JSONObject, d: RideData, sel: Int?, onPick: (Int) -> Unit) {
     val c = Avx.c
     val secs = assistSeconds(r)
     if (secs.isEmpty()) return
     val total = secs.values.sum()
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 14.dp)) {
-        secs.forEach { (lvl, s) ->
-            Column(Modifier.weight(1f)) {
-                Text(AssistColors.name(lvl), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (lvl == 0) c.ink2 else AssistColors.of(lvl), maxLines = 1)
-                Num(if (200 * s < total) "<1" else "%.0f".format(100.0 * s / total), 21, unit = "%", onBaseline = true)
-                Text(if (s < 60) "$s s" else Units.duration(s), fontSize = 11.5.sp, color = c.ink2, maxLines = 1)
+    var tapped by remember(d) { mutableStateOf<Int?>(null) }
+    // A mode without a name shows its number, which needs a wider column.
+    val perRow = if (secs.keys.all { it in 0..5 }) secs.size else 4
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 6.dp)) {
+        secs.entries.chunked(perRow).forEach { row ->
+            Row(Modifier.fillMaxWidth()) {
+                row.forEach { (lvl, s) ->
+                    val ends = remember(d, lvl) { RideStats.stretchEnds(d.assist, lvl) }
+                    Column(
+                        Modifier.weight(1f).clip(RoundedCornerShape(6.dp))
+                            .clickable(enabled = ends.isNotEmpty(), onClickLabel = "Show in the chart", role = Role.Button) {
+                                onPick(RideStats.nextStop(ends, sel.takeIf { tapped == lvl })!!)
+                                tapped = lvl
+                            }.padding(vertical = 8.dp),
+                    ) {
+                        Text(AssistColors.name(lvl), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (lvl == 0) c.ink2 else AssistColors.of(lvl), maxLines = 1)
+                        Num(if (200 * s < total) "<1" else "%.0f".format(100.0 * s / total), 21, unit = "%", onBaseline = true)
+                        Text(if (s < 60) "$s s" else Units.duration(s), fontSize = 11.5.sp, color = c.ink2, maxLines = 1)
+                    }
+                }
+                repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
@@ -879,13 +897,13 @@ private fun Val(text: String, dot: Color? = null) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RouteLegend(mode: MapMode, bounds: List<Int>, zoneColors: List<Color>) {
+private fun RouteLegend(mode: MapMode, bounds: List<Int>, zoneColors: List<Color>, assist: List<Int?>) {
     val items: List<Pair<String, Color>> = when (mode) {
         MapMode.HR -> if (bounds.size < 4) listOf("No zones set" to AssistColors.Off) else listOf(
             "Z1 <${bounds[0]}" to zoneColors[0], "Z2" to zoneColors[1], "Z3" to zoneColors[2],
             "Z4" to zoneColors[3], "Z5 ${bounds[3]}+" to zoneColors[4],
         )
-        else -> listOf(0, 1, 2, 3, 4, 5).map { AssistColors.name(it) to AssistColors.of(it) }
+        else -> (listOf(0, 1, 2, 3, 4, 5) + assist.filterNotNull().filter { it > 5 }.distinct().sorted()).map { AssistColors.name(it) to AssistColors.of(it) }
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         items.forEach { (n, col) ->
@@ -917,10 +935,9 @@ private fun AssistRibbon(r: JSONObject, d: RideData) {
                 out
             }
             val n = d.assist.size.toFloat()
-            val levels = c.assist
             Canvas(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp))) {
                 runs.forEach { (a, b, lvl) ->
-                    drawRect(levels[if (lvl != null && lvl in 1..5) lvl else 0], Offset(size.width * a / n, 0f),
+                    drawRect(AssistColors.of(lvl), Offset(size.width * a / n, 0f),
                         Size(size.width * (b - a) / n + 0.5f, size.height))
                 }
             }

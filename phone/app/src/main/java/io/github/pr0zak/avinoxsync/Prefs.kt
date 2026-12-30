@@ -208,6 +208,11 @@ class Prefs(context: Context) {
         get() = sp.getString("ha_device_id", null)
             ?: java.util.UUID.randomUUID().toString().also { sp.edit().putString("ha_device_id", it).commit() }
 
+    /** Names and colors of assist modes made in the Avinox app (AssistModes as JSON). */
+    var assistModes: String
+        get() = sp.getString("assist_modes", "{}") ?: "{}"
+        set(v) = sp.edit().putString("assist_modes", v).apply()
+
     /** When the last sync finished (epoch ms), 0 = never. */
     var lastSyncAt: Long
         get() = sp.getLong("last_sync_at", 0L)

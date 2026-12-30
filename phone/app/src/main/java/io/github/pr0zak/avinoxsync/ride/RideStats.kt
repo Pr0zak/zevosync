@@ -83,6 +83,20 @@ object RideStats {
         return out
     }
 
+    /** The first and last sample of every stretch in [state], in order; one sample is one entry. */
+    fun stretchEnds(states: List<Int?>, state: Int): List<Int> {
+        val out = ArrayList<Int>()
+        for (i in states.indices) {
+            if (states[i] != state) continue
+            if (states.getOrNull(i - 1) != state || states.getOrNull(i + 1) != state) out.add(i)
+        }
+        return out
+    }
+
+    /** The first of [stops] after [from], the first of all after the last one or without [from]. */
+    fun nextStop(stops: List<Int>, from: Int?): Int? =
+        stops.firstOrNull { from != null && it > from } ?: stops.firstOrNull()
+
     /** At most one sample per [strideS] seconds (by timestamp); 1 keeps every sample. */
     fun thin(r: Ride, strideS: Int): List<Sample> {
         if (strideS <= 1) return r.samples
