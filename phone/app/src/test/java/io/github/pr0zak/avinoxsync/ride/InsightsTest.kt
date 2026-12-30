@@ -95,6 +95,7 @@ class InsightsTest {
         assertEquals("drain", p["chart"])
         val band = p["band"] as Map<*, *>
         assertTrue(band["hi"] as Int in 28..36 && band["to"] as Int >= 60)
+        assertEquals(listOf("This ride", "Usual"), listOf(band["this"], band["usual"]))  // the title has the numbers
     }
 
     @Test fun later_rides_and_other_bikes_do_not_count_as_usual() {

@@ -237,14 +237,14 @@ object Insights {
         }
         range(m.figures.lowCadence, 100) { it.lowCadence }?.takeIf { it.third > 0 }?.let { (v, r, score) ->
             out += score to point("cadence", "Slow pedaling for $v% of climbing", "Below 60 rpm, usually ${span(r)}%", "cadence", m.slowClimbs,
-                "band" to band(v, r, "%", 0, 100, "gear"))
+                "band" to band(v, r, 0, 100, "gear"))
         }
         range(m.figures.riderShare, 100) { it.riderShare }?.takeIf { it.third > 0 }?.let { (v, r, score) ->
             out += score to point("share", "${split(v)} on climbs", "Pedaling is usually ${span(r)}%", "power", m.climbs, "split" to v)
         }
         range(m.figures.effortHr, 1) { it.effortHr }?.takeIf { it.third > 0 }?.let { (v, r, score) ->
             out += score to point("heart", "Heart rate $v bpm, usually ${span(r)}", "During moderate pedaling, 80–140 W", "hr", m.effort,
-                "band" to band(v, r, " bpm", minOf(v, r.first) - 20, maxOf(v, r.last) + 20, "hr"))
+                "band" to band(v, r, minOf(v, r.first) - 20, maxOf(v, r.last) + 20, "hr"))
         }
         bestPoint(me, m, before)?.let(out::add)
         m.modes?.let { x ->
@@ -277,7 +277,7 @@ object Insights {
         }
         val r = u.start.roundToInt()..u.endInclusive.roundToInt()
         return outside(used, r) to point("battery", "$used% battery used, usually ${span(r)}%", "For this distance and climbing", "drain", none,
-            "band" to band(used, r, "%", 0, minOf(100, ceil(maxOf(used, r.last) * 1.35).toInt()), "drain"))
+            "band" to band(used, r, 0, minOf(100, ceil(maxOf(used, r.last) * 1.35).toInt()), "drain"))
     }
 
     /** The longest-standing kind of best this ride beat, against the rides of the 90 days before it. */
@@ -302,9 +302,10 @@ object Insights {
 
     private fun span(r: IntRange) = if (r.first == r.last) "${r.first}" else "${r.first}–${r.last}"
 
-    private fun band(v: Int, usual: IntRange, unit: String, from: Int, to: Int, color: String) = linkedMapOf(
+    /** The labels only name the colors: the title and the line under it have the numbers. */
+    private fun band(v: Int, usual: IntRange, from: Int, to: Int, color: String) = linkedMapOf(
         "value" to v, "lo" to usual.first, "hi" to usual.last, "from" to from, "to" to to, "color" to color,
-        "this" to "This ride $v$unit", "usual" to "Usual ${span(usual)}$unit",
+        "this" to "This ride", "usual" to "Usual",
     )
 
     private fun bar(label: String, v: Double, unit: String, color: String) =
