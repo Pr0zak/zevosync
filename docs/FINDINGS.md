@@ -11,12 +11,13 @@ with or endorsed by DJI or Avinox.
 | Battery % | yes | yes |
 | GPS position | yes | yes |
 | Assist mode | yes | yes |
-| Temperature | yes (drive unit and battery) | yes |
+| Drive unit and battery temperature | yes | not found |
+| Temperature from another sensor on the bike | not found | yes |
 | Charging, charging power, and time left to the max charge | yes | not found |
 | Battery health and charge cycles | yes | not found |
 | Range estimate in each assist mode | yes | not found |
 | Heart rate monitor connected | yes | not found |
-| Heart rate control settings | when they change | not found |
+| Heart rate control settings | when they change, or when asked (`57/23 [05]`) | not found |
 | Ride being recorded | yes | no |
 | Speed, cadence, gear | yes, once turned on (`57/84`) | yes |
 | Rider and motor power, torque | yes, once turned on (`57/84`) | yes |
@@ -27,7 +28,7 @@ with or endorsed by DJI or Avinox.
 - "Live" is what the bike sends to ZevoSync about once a second without being
   asked. There are two exceptions: `57/84` is off until a setting turns it on,
   and `57/12` answers a request. ZevoSync turns `57/84` on while its Live ride
-  screen is open.
+  or Debug data screen is open.
 - "Not found" means that no known live message, or no known field of the ride
   file, contains it. Both have parts that are not decoded.
 - The bike records the heart rate from a connected monitor. The live messages
@@ -73,8 +74,8 @@ Messages are written below as `set/id`, so `57/09` is set `0x57`, id `0x09`.
 | 1 | charging: 0 no, 1 yes |
 | 2–9 | longitude (f64), −361 when there is no GPS fix |
 | 10–17 | latitude (f64), −361 when there is no GPS fix |
-| 25, bit 0 | wireless shifter 1 connected |
-| 25, bit 1 | wireless shifter 2 connected |
+| 25, bit 0 | wireless shifter 1 (left) connected |
+| 25, bit 1 | wireless shifter 2 (right) connected |
 | 25, bit 2 | front tire sensor connected. Never seen on |
 | 25, bit 3 | rear tire sensor connected. Never seen on |
 | 25, bit 4 | heart rate monitor connected |
@@ -84,7 +85,7 @@ Messages are written below as `set/id`, so `57/09` is set `0x57`, id `0x09`.
 | 51–54 | battery temperature, °C (f32) |
 | 55 | battery health, % |
 | 56 | GPS signal strength. 0 without a GPS fix, sometimes also with one |
-| 57 | assist mode: 0 Off, 1 Eco, 2 Trail, 3 Turbo, 4 Auto, 5 Boost |
+| 57 | assist mode: 0 Off, 1 Eco, 2 Trail, 3 Turbo, 4 Auto, 5 Boost, higher numbers for modes made in the Avinox Ride app |
 | 58–59 | seconds left to the max charge (u16). 0 when not charging, never below 60 while charging |
 | 60 | lock state: usually 0; 1 or 2 for a short time after power on or the end of a recording |
 | 61 | ride recording: 0 no, 1 or 3 yes |
@@ -143,7 +144,7 @@ Bytes 0 and 5 have always been 0.
 | Byte | Meaning |
 |------|---------|
 | 1 | accessory setting: 5 is heart rate control |
-| 4 | heart rate control: 0 off, 1 on |
+| 4 | heart rate control: 0 off, 1 on. The same byte in the answer to `57/23 [05]` |
 | 5–6 | target heart rate, bpm (u16) |
 | 7–8 | allowed difference from the target, bpm (u16) |
 | 9–10 | maximum heart rate, bpm (u16) |
@@ -153,6 +154,23 @@ Bytes 0 and 5 have always been 0.
 Ask the drive unit (`0x05`) with `57/12 [00]`. Bytes 1–4 of the answer are the
 odometer in meters (u32), the same number as field 73 in the ride file. It keeps
 counting during a ride. The other bytes have always been 0.
+
+### `57/07 [30]`: assist modes
+
+Ask the drive unit (`0x05`). The answer is the list of modes with their names:
+
+| Byte | Meaning |
+|------|---------|
+| 0–1 | `00 30` |
+| 2–3 | length of the rest (u16) |
+| 4–5 | number of modes (u16) |
+| 6 on | the modes, one after another |
+
+Each mode is its number (u16), its color (red, green, blue), the length of its
+name and the name. Auto has the number 4, Eco 1, Trail 2 and Turbo 3, the same
+as in the live messages and the ride file. Modes made in the Avinox Ride app
+are in the list too, with higher numbers, such as 20. The live messages and the
+ride file have only the number.
 
 ### Other messages
 
@@ -255,7 +273,7 @@ means no value, not 0.
 | 36, 37, 38 | motion sensor x, y, z (f32 bits) | |
 | 39 | altitude, m (signed) | 100 |
 | 40 | gradient, % (signed) | 100 |
-| 41 | temperature, °C; −99900 means none | 100 |
+| 41 | temperature, °C; −99900 means none. Not the drive unit or battery temperature of the live status `57/09`. Usually changes every 20 minutes | 100 |
 | 42 | pressure | 100 |
 | 51 | heart rate | |
 | 52 | rider energy, kJ; a counter that can carry on from the ride before, so take the first value off | 1000 |
@@ -317,10 +335,47 @@ answer after waking, and to go silent after power off.
 | `57/81 [13]` | Avinox Ride asks for it about once a second; the answer is four zero bytes, also while pedalling |
 | `57/03` | Avinox Ride can read assist mode, speed, power, cadence, torque, ride time, ride distance, total distance and gear from it; never seen |
 | `57/07 [32]` | Avinox Ride asks for it repeatedly; contains a number that was lower in a later reading |
-| `57/07 [35]` | byte 7 changed from 255 to 0 when wireless shifter 1 connected |
+| `57/07 [35]` | bytes 7 and 8 belong to wireless shifters 1 (left) and 2 (right): 255 while not connected, 0 while connected. |
+| Battery level of the wireless shifters | the bike's screen shows it under Accessories. Not in any message seen between Avinox Ride and the bike, nor in the drive unit's answers to `57/07 [00]` to `[5f]` |
 | `57/90`, rest of `57/07` | Avinox Ride asks for most of these repeatedly; the answers look like settings |
 | `FFF3` | second notify characteristic; sent nothing when turned on |
 | `00/4f`, `00/01` | `00/01` contains version text |
+
+### Settings not matched to a message
+
+The bike's screen, its manual or the Avinox Ride app has these settings and
+states. For none of them is it known which message or value carries it. The first
+column is the name the bike or the manual uses.
+
+"Not in the answers" means that changing it on the bike's screen changes nothing
+in the live status `57/09` and in the answers to `57/07 [00]` to `[5f]`, the
+features listed by `57/90 [00]` except `[02]`, `57/05`, `57/81`, `57/23`, `57/32` and `57/71`.
+
+| Setting or state | What it is | |
+|------------------|------------|---|
+| Speed Limit | 16, 20 or 28 mph on a US bike | not in the answers |
+| Mute | sound of the display | not in the answers |
+| Screen off, Auto Off | time until the display or the bike turns off | |
+| Maintenance Mode | on or off | |
+| Calibration | in the General menu | |
+| SmoothShift | shifting without pedaling, with a compatible electronic derailleur | not in the answers |
+| Automatic shifting | with a compatible electronic derailleur | |
+| Gear Shifting Suggestions | on or off | not in the answers |
+| Quick Start | faster assistance when starting to pedal | not in the answers |
+| Freehub Pre-Engagement | on or off | not in the answers |
+| Chain Protection | less assistance during a shift | not in the answers |
+| Extreme Attitude Protection | stops the motor when the bike leans or tilts more than 45° | |
+| Walk mode | also with hold on slopes | |
+| Boost | on or off, duration, Boost Local Enhancement | |
+| Assist mode parameters | the settings of a mode, such as assistance and maximum torque | |
+| Real-Time Tune | changes the assistance of the current mode from the wireless shifter | |
+| Customize Controls | functions of the shifter buttons | |
+| Recording mode | automatic or manual, auto-pause | |
+| Lights | on or off; front light automatic | not in the answers |
+| Bike Protection | password, phone as key, movement alerts | |
+| Second battery | charge, charge limit, Auto Switch | |
+| Navigation | route on the display, turn alarm | |
+| Wheel size, chainring and cassette | set in the app | |
 
 ## 7. Other ways to get the data
 
