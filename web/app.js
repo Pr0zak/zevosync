@@ -1122,7 +1122,7 @@ async function renderRide(id) {
     sub("Cadence", r.avg_cadence == null ? "—" : `${num(r.avg_cadence)} rpm`, null),
     sub("Rider energy", r.rider_energy_kj == null ? "—" : `${num(r.rider_energy_kj)} kJ`, null),
     tempAvg == null ? sub("Temperature", "—", null)
-      : sub("Temperature", `${temp(tempAvg)} ${tempUnit()}`, "average"));
+      : sub("Temperature", `${temp(tempAvg, 1)} ${tempUnit()}`, "average"));
 
   // Map column: the map with a readout of the cursor moment, then the route colour modes.
   const mapBox = el("div", { id: "map", role: "img", "aria-label": "Ride route map" });
@@ -1175,7 +1175,7 @@ async function renderRide(id) {
       skip: !has(drainS), empty: "No battery steps to measure on this ride.",
       read: (i) => fx(drainS[i], 1), idle: [num(perUnit(r.battery_pct_per_km), 1), "whole ride"] },
     { key: "temp", name: "Temp", unit: tempUnit(), sub: "bike sensor", series: [{ data: tempS, color: css("--warn") }],
-      skip: !has(S.temperature_c), empty: "No temperature readings on this ride.", read: (i) => fx(tempS[i]), idle: [temp(tempAvg), "avg"] },
+      skip: !has(S.temperature_c), empty: "No temperature readings on this ride.", read: (i) => fx(tempS[i], 1), idle: [temp(tempAvg, 1), "avg"] },
   ];
   const stack = el("div", { class: "card stack" });
   for (const def of defs) {

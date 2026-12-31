@@ -415,7 +415,7 @@ fun RideScreen(id: Int, onBack: () -> Unit) {
                         Series.BATTERY -> Chart("Battery", "%", d.battery, d, sel, pick, marks = marks, color = c.accent)
                         Series.DRAIN -> Chart("Battery drain", "%/${Units.distUnit}", d.drain, d, sel, pick, marks = marks, color = drainColor, fill = true, digits = 1,
                             summary = perMi?.let { "whole ride %.1f %%/%s".format(it, Units.distUnit) })
-                        Series.TEMP -> Chart("Temperature", Units.tempUnit, d.temp, d, sel, pick, marks = marks, color = c.warn, zero = false)
+                        Series.TEMP -> Chart("Temperature", Units.tempUnit, d.temp, d, sel, pick, marks = marks, color = c.warn, zero = false, digits = 1)
                     }
                 }
                 if (d.n < 2 || MapMode.ELEVATION !in d.modes) AssistRibbon(r, d)
