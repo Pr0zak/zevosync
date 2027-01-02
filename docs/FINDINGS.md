@@ -45,7 +45,7 @@ with or endorsed by DJI or Avinox.
 | Phone → bike | `FFF5` (write) |
 | Bike → phone | `FFF4` (notify) |
 | Protocol | DJI DUML, not encrypted by the app |
-| Pairing | Uses the phone's existing bond with the bike. No other sign-in |
+| Pairing | ZevoSync uses the phone's existing bond with the bike, made by Avinox Ride. No other sign-in |
 
 Each message is one DUML frame:
 
@@ -218,14 +218,20 @@ strings, each with its length in one byte in front:
 DJI's Osmo cameras pair with the same message, where `00 01` means already
 paired.
 
-A new device needs this message to stay paired. On an Amflow PX, found by
-[tenteb](https://github.com/Pr0zak/zevosync/issues/8) with an ESP32:
+What the bike does when a new device pairs. Found by
+[tenteb](https://github.com/Pr0zak/zevosync/issues/8) with an ESP32 on an Amflow
+PX:
 
-| Sent after pairing | The bike |
-|--------------------|----------|
-| the ID that Avinox Ride sends on the owner's phone | answers `00 01`, and the pairing stays |
-| a random ID | disconnects at once, and the pairing is gone |
-| no `07/45` | disconnects after 39 seconds, and the pairing is gone |
+| The new device sends | The bike |
+|----------------------|----------|
+| `07/45` with the ID that Avinox Ride sends on the owner's phone | answered `00 01` at first, and the pairing stayed; after the phone was paired again, it answered `00 02`, and the pairing was gone |
+| `07/45` with a new ID | does not answer and disconnects at once; the pairing is gone |
+| `07/45` with an empty ID | rejects it |
+| no `07/45` | disconnects after about 39 to 44 seconds; the pairing is gone |
+| no `07/45`, but powers the bike off (`57/80`) before that time | keeps the pairing; the ESP32 can connect again and read values. The ESP32 ends each connection itself after 35 seconds |
+
+A phone paired through Avinox Ride is not disconnected after that time, even
+though ZevoSync does not send `07/45`.
 
 Not known: how the bike learns a new ID, and whether it keeps more than one. Do
 not publish captures of this traffic: they hold the ID and the e-mail.
